@@ -34,13 +34,19 @@ describe('Security regressions', () => {
     expect(mockUpsert).not.toHaveBeenCalled();
   });
 
-  it('rejects the old hardcoded maintenance key for the prod wipe endpoint', async () => {
-    const res = await request(app)
+  it('no longer exposes the prod wipe endpoint, with or without a key or admin token', async () => {
+    const adminToken = jwt.sign({ sub: 'a1', email: 'a@example.test', role: 'ADMIN' }, process.env.JWT_SECRET || 'test-secret');
+    const anon = await request(app)
       .post('/api/v1/admin/maintenance/wipe-prod-data')
       .set('x-maintenance-key', 'wellmindly_maint_2026_secure')
       .send({ confirm: 'CONFIRM_WIPE_PROD_DATA' });
+    expect(anon.status).toBe(401);
 
-    expect(res.status).toBe(401);
+    const admin = await request(app)
+      .post('/api/v1/admin/maintenance/wipe-prod-data')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ confirm: 'CONFIRM_WIPE_PROD_DATA' });
+    expect(admin.status).toBe(404);
     expect(mockExecuteRaw).not.toHaveBeenCalled();
   });
 });
