@@ -666,7 +666,7 @@ router.get('/coaches', async (_req: Request, res: Response) => {
       const totalReviews = ratings.length;
       const averageRating = totalReviews > 0
         ? parseFloat((ratings.reduce((acc, r) => acc + r, 0) / totalReviews).toFixed(1))
-        : 4.9;
+        : null; // no reviews yet: no rating (never a made-up number)
 
       return {
         id: c.id,

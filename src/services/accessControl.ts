@@ -169,10 +169,12 @@ export async function ensureDatabaseTables(): Promise<void> {
     `);
     dbTablesInitialized = true;
 
-    // Synchronize all existing local domains and bypass emails into DB so DB has full records
+    // The database is the source of truth. data/access-control.json (shipped with every
+    // deploy) is only an initial seed: it is imported into a table that has no rows yet,
+    // and never again. Otherwise an entry an admin deleted would be re-added on every boot.
     const local = readLocalData();
     const prismaAny = prisma as any;
-    if (prismaAny.allowedUniversityDomain) {
+    if (prismaAny.allowedUniversityDomain && (await prismaAny.allowedUniversityDomain.count()) === 0) {
       for (const d of local.domains) {
         await prismaAny.allowedUniversityDomain.upsert({
           where: { domain: d.domain },
@@ -186,7 +188,7 @@ export async function ensureDatabaseTables(): Promise<void> {
         }).catch(() => {});
       }
     }
-    if (prismaAny.bypassEmail) {
+    if (prismaAny.bypassEmail && (await prismaAny.bypassEmail.count()) === 0) {
       for (const b of local.bypassEmails) {
         await prismaAny.bypassEmail.upsert({
           where: { email: b.email },
@@ -212,12 +214,6 @@ export async function ensureDatabaseTables(): Promise<void> {
 export async function getAllowedDomains(): Promise<AllowedDomainItem[]> {
   await ensureDatabaseTables();
   const localData = readLocalData();
-  const mergedMap = new Map<string, AllowedDomainItem>();
-
-  // Add local entries first
-  for (const d of localData.domains) {
-    mergedMap.set(d.domain.toLowerCase(), d);
-  }
 
   try {
     const prismaAny = prisma as any;
@@ -226,25 +222,23 @@ export async function getAllowedDomains(): Promise<AllowedDomainItem[]> {
         orderBy: { createdAt: 'desc' },
       });
       if (Array.isArray(dbDomains)) {
-        for (const d of dbDomains) {
-          mergedMap.set(d.domain.toLowerCase(), {
-            id: d.id,
-            domain: d.domain,
-            name: d.name || undefined,
-            createdAt: d.createdAt?.toISOString?.() || String(d.createdAt),
-          });
-        }
+        const result: AllowedDomainItem[] = dbDomains.map((d: any) => ({
+          id: d.id,
+          domain: d.domain,
+          name: d.name || undefined,
+          createdAt: d.createdAt?.toISOString?.() || String(d.createdAt),
+        }));
+        // Mirror the database into the local file (a cache for when the DB is unreachable)
+        localData.domains = result;
+        writeLocalData(localData);
+        return result;
       }
     }
   } catch (err: any) {
     console.warn('[AccessControl] DB query for allowed domains failed, using local fallback:', err.message || err);
   }
 
-  const result = Array.from(mergedMap.values());
-  // Keep local storage & backup in sync with union
-  localData.domains = result;
-  writeLocalData(localData);
-  return result;
+  return localData.domains;
 }
 
 /**
@@ -254,12 +248,6 @@ export async function getAllowedDomains(): Promise<AllowedDomainItem[]> {
 export async function getBypassEmails(): Promise<BypassEmailItem[]> {
   await ensureDatabaseTables();
   const localData = readLocalData();
-  const mergedMap = new Map<string, BypassEmailItem>();
-
-  // Add local entries first
-  for (const b of localData.bypassEmails) {
-    mergedMap.set(b.email.toLowerCase(), b);
-  }
 
   try {
     const prismaAny = prisma as any;
@@ -268,25 +256,23 @@ export async function getBypassEmails(): Promise<BypassEmailItem[]> {
         orderBy: { createdAt: 'desc' },
       });
       if (Array.isArray(dbEmails)) {
-        for (const b of dbEmails) {
-          mergedMap.set(b.email.toLowerCase(), {
-            id: b.id,
-            email: b.email,
-            note: b.note || undefined,
-            createdAt: b.createdAt?.toISOString?.() || String(b.createdAt),
-          });
-        }
+        const result: BypassEmailItem[] = dbEmails.map((b: any) => ({
+          id: b.id,
+          email: b.email,
+          note: b.note || undefined,
+          createdAt: b.createdAt?.toISOString?.() || String(b.createdAt),
+        }));
+        // Mirror the database into the local file (a cache for when the DB is unreachable)
+        localData.bypassEmails = result;
+        writeLocalData(localData);
+        return result;
       }
     }
   } catch (err: any) {
     console.warn('[AccessControl] DB query for bypass emails failed, using local fallback:', err.message || err);
   }
 
-  const result = Array.from(mergedMap.values());
-  // Keep local storage & backup in sync with union
-  localData.bypassEmails = result;
-  writeLocalData(localData);
-  return result;
+  return localData.bypassEmails;
 }
 
 /**
@@ -301,6 +287,7 @@ export async function addAllowedDomain(rawDomain: string, name?: string): Promis
 
   await ensureDatabaseTables();
   const data = readLocalData();
+  data.domains = await getAllowedDomains();
   const existing = data.domains.find(d => d.domain.toLowerCase() === cleanDomain);
   if (existing) {
     return existing;
@@ -345,6 +332,7 @@ export async function deleteAllowedDomain(idOrDomain: string): Promise<boolean> 
   const clean = normalizeDomain(idOrDomain);
   await ensureDatabaseTables();
   const data = readLocalData();
+  data.domains = await getAllowedDomains();
   const initialLen = data.domains.length;
 
   data.domains = data.domains.filter(
@@ -385,6 +373,7 @@ export async function addBypassEmail(rawEmail: string, note?: string): Promise<B
 
   await ensureDatabaseTables();
   const data = readLocalData();
+  data.bypassEmails = await getBypassEmails();
   const existing = data.bypassEmails.find(b => b.email.toLowerCase() === cleanEmail);
   if (existing) {
     return existing;
@@ -429,6 +418,7 @@ export async function deleteBypassEmail(idOrEmail: string): Promise<boolean> {
   const clean = normalizeEmail(idOrEmail);
   await ensureDatabaseTables();
   const data = readLocalData();
+  data.bypassEmails = await getBypassEmails();
   const initialLen = data.bypassEmails.length;
 
   data.bypassEmails = data.bypassEmails.filter(
