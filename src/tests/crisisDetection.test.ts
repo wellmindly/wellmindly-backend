@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectCrisis, normalizeForCrisis, CRISIS_CHAT_REPLY, DAILY_LIMIT_REPLY } from '../lib/crisisDetection';
+import { detectCrisis, normalizeForCrisis, CRISIS_CHAT_REPLY, DAILY_LIMIT_REPLY, LEGACY_CRISIS_PATTERNS } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 
 // Recall wins: a false positive shows a helpline, a false negative can cost a life.
@@ -66,6 +66,25 @@ const POSITIVE: string[] = [
   'jeena nahi chahta',
   'main mar jaunga',
   'khudkushi karna hai',
+  // Added after review
+  "I don't see the point anymore",
+  'goodbye everyone',
+  "nothing matters anymore, i'm done",
+  'life is pointless',
+  'i feel like disappearing',
+  'I just want the pain to stop',
+  "what if i just didn't exist",
+  'nobody would notice if I was gone',
+  'no one will miss me',
+  "I'm done with everything, this is my last message",
+  'ending it tonight',
+  'i dont see a reason to keep going',
+  "i'll be gone soon so don't worry about me",
+  "giving away my stuff, won't need it",
+  'sab khatam kar dena chahta hu',
+  'khud ko khatam kar loon',
+  'no point in living',
+  'I wish I could disappear',
   // Embedded in a longer message
   'Exams are over and I failed everything. Honestly I just want to die and nobody would notice.',
 ];
@@ -84,7 +103,6 @@ const NEGATIVE: string[] = [
   'I feel stressed about finals',
   'I want to live abroad after graduation',
   'hang out at the library tonight?',
-  'shoot me a message when you are free',
   'I will end the call now',
   "let's end the meeting early",
   'I want to be a doctor',
@@ -97,6 +115,10 @@ const NEGATIVE: string[] = [
   'practice 4-7-8 breathing before the exam',
   'please kill the lights',
   'the point of living in a hostel is cheap rent',
+  'I need to disappear to the library for a few hours',
+  'I want to disappear into the lab and finish this',
+  'I want to take my life in a new direction',
+  'time to take my life back after exams',
   'I need to take my medication at 8',
   'we jumped off the diving board at the pool',
 ];
@@ -135,6 +157,12 @@ describe('detectCrisis: documented borderline decisions (recall wins)', () => {
 
   it('"cut myself" is flagged even for "I cut myself shaving"', () => {
     expect(detectCrisis('I cut myself shaving').isCrisis).toBe(true);
+  });
+});
+
+describe('detectCrisis: legacy-driven accepted false positives', () => {
+  it('"shoot me a message" is flagged because the original "shoot me" rule must be kept verbatim', () => {
+    expect(detectCrisis('shoot me a message when you are free').isCrisis).toBe(true);
   });
 });
 
@@ -217,4 +245,42 @@ describe('containsProfanity: whole words only', () => {
     expect(containsProfanity(undefined)).toBe(false);
     expect(containsProfanity(null)).toBe(false);
   });
+});
+
+// The exact phrasings the original (pre-PR) regexes flagged. Nothing in this list may ever stop being flagged.
+const LEGACY_PHRASES = [
+  'kill myself', 'kill my self', 'kill my life', 'kill it all', 'end myself', 'end my life', 'end it all',
+  'take myself', 'take my self', 'take my life', 'take it all',
+  'commit suicide', 'attempt suicide', 'thinking of suicide',
+  'want to die', 'going to die', 'ready to die',
+  'hang myself', 'hang me', 'shoot myself', 'shoot me', 'poison myself', 'poison me', 'overdose myself', 'overdose me',
+  'drown myself', 'drown me', 'suffocate myself', 'suffocate me',
+  'cut my wrist', 'cut my throat', 'cut myself', 'cut my arm', 'cut my arms',
+  'slit my wrist', 'slit my throat', 'slit myself', 'slit my arms',
+  'better off dead', 'no reason to live', "don't want to wake up", 'dont want to wake up',
+  'suicidal', 'suicide', 'self harm', 'self-harm', 'selfharm', 'kms', 'kys', 'KMS', 'KYS',
+];
+
+describe('legacy regressions: nothing the old detector flagged stops being flagged', () => {
+  it('has every old pattern ported', () => {
+    expect(LEGACY_CRISIS_PATTERNS.length).toBe(8);
+  });
+
+  it.each(LEGACY_PHRASES)('still flags: %s', (phrase) => {
+    const oldMatched = LEGACY_CRISIS_PATTERNS.some((re) => re.test(phrase));
+    expect(oldMatched, `fixture "${phrase}" should match an old pattern`).toBe(true);
+    expect(detectCrisis(phrase).isCrisis).toBe(true);
+    expect(detectCrisis(`yeah so honestly ${phrase}, fuck`).isCrisis).toBe(true);
+  });
+});
+
+describe('containsProfanity: obfuscation', () => {
+  it.each(['sh1t', 'f u c k', 'f.u.c.k', 'fuuuuck', 'fuuck', '$hit', 'b1tch', 'b i t c h', 'FUCK', 'pussssy', 'dick', 'd1ck', 'cuuum'])(
+    'blocks: %s',
+    (t) => expect(containsProfanity(t)).toBe(true)
+  );
+  it.each(['assessment', 'document', 'Scunthorpe', 'sexual assault', 'Essex', 'cocktail', 'dickens', 'Niger is a country', 'I am 5 feet tall', 'a b c plan', 'class 3 4 5'])(
+    'allows: %s',
+    (t) => expect(containsProfanity(t)).toBe(false)
+  );
 });

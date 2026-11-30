@@ -92,10 +92,28 @@ const rules: Rule[] = [
   { id: 'thinking-of-death', re: /\b(?:thinking|thought|thoughts|think|thinks)\s+(?:about|of)\s+(?:jumping|hanging|dying|death|killing|ending|cutting|overdos\w+|disappearing|self\s*harm\w*)\b/ },
   { id: 'hang-tonight', re: /\b(?:hang|hanging|hung|noose)\s+(?:my\s*self|me)\b|\bnoose\b/ },
 
+
+  // --- Added after review: more hopelessness, goodbye and intent phrasings ---
+  { id: 'dont-see-point', re: /\b(?:dont|do\s+not|cant|cannot|no\s+longer)\s+see\s+(?:a|any|the)\s+(?:reason|point|purpose)(?=\s*$|\s+(?:any\s*more|anymore|honestly|really|at\s+all|to\s+(?:keep|go|live|continue|carry|be|exist|stay)|(?:in|of)\s+(?:living|life|going|continuing|anything|being|trying|everything|keeping|it\s+all|all\s+this|any\s+of)))/ },
+  { id: 'goodbye-everyone', re: /\b(?:goodbye|good\s*bye|farewell)\s+(?:everyone|everybody|all|world|cruel\s+world|guys|friends|my\s+family|mom|dad|mum)\b/ },
+  { id: 'nothing-matters', re: /\bnothing\s+(?:really\s+)?matters(?:\s+(?:any\s*more|anymore))?\b|\bdone\s+with\s+(?:everything|it\s+all|all\s+of\s+it|all\s+this)\b/ },
+  { id: 'life-pointless', re: /\b(?:life|living|everything|existence|my\s+life)\s+(?:is|feels|seems|has\s+become)\s+(?:so\s+|just\s+|completely\s+|totally\s+|really\s+)?(?:pointless|meaningless|worthless|hopeless|empty)\b/ },
+  { id: 'no-point-anymore', re: /\b(?:no|zero|theres\s+no)\s+point\s+(?:in\s+|of\s+)?(?:living|life|any\s*more|anymore|going\s+on|continuing|trying\s+any\s*more|trying\s+anymore|being\s+alive|existing)\b/ },
+  { id: 'feel-like-disappearing', re: /\b(?:feel|feeling|felt)\s+like\s+(?:just\s+)?(?:disappearing|vanishing|dying|not\s+existing|being\s+dead|not\s+being\s+here|not\s+being\s+alive)\b/ },
+  { id: 'wish-disappear', re: /\b(?:want|wanna|wish|wished|wishing|hope|need)\s+(?:i|to|id)\s+(?:could\s+|would\s+)?(?:just\s+)?(?:disappear|vanish|go\s+away\s+forever)\b/ },
+  { id: 'pain-to-stop', re: /\b(?:want|wanna|need|wish|hope)\s+(?:the\s+|my\s+|this\s+)?(?:pain|hurt|hurting|suffering|misery|it\s+all|everything|all\s+of\s+it|all\s+this)\s+to\s+(?:just\s+)?(?:stop|end|be\s+over|go\s+away|disappear)\b/ },
+  { id: 'what-if-not-exist', re: /\b(?:what\s+if|if|wish|imagine|id\s+rather)\s+(?:i|id)\s+(?:just\s+)?(?:didnt\s+exist|did\s+not\s+exist|never\s+existed|never\s+exist|disappeared|vanished|died|was\s+gone|were\s+gone|wasnt\s+here|werent\s+here|wasnt\s+around|never\s+born|was\s+never\s+born|stopped\s+existing|didnt\s+wake\s+up)\b/ },
+  { id: 'nobody-would-miss', re: /\b(?:nobody|no\s*one|noone|no\s+body)\s+(?:would\s+|will\s+|wouldnt\s+|even\s+|really\s+)+(?:notice|miss|care)\s+(?:if\s+i|about\s+me|that\s+i|when\s+i|me\b|i\b)|\b(?:wouldnt|would\s+not|wont)\s+(?:even\s+)?(?:notice|miss)\s+(?:if\s+i|me\b)/ },
+  { id: 'last-message', re: /\b(?:last|final)\s+(?:message|post|goodbye|note|letter)\b/ },
+  { id: 'ending-it-now', re: /\b(?:ending|end)\s+it\s+(?:tonight|today|now|soon|tomorrow|this\s+(?:week|weekend|evening|morning))\b|\b(?:im|i\s+am|ill|i\s+will)\s+(?:be\s+)?end(?:ing)?\s+it\b/ },
+  { id: 'gone-soon', re: /\b(?:ill|i\s+will|im\s+going\s+to|im\s+gonna)\s+(?:be\s+)?gone\s+(?:soon|tonight|tomorrow|for\s+good|forever)\b/ },
+  { id: 'giving-away', re: /\bgiv(?:e|ing|en)\s+away\s+(?:all\s+)?(?:of\s+)?(?:my|all\s+my)\s+(?:stuff|things|belongings|possessions|clothes|books|games|money)\b|\bwont\s+need\s+(?:it|them|these|this|any\s+of\s+it)\s+(?:any\s*more|anymore|where\s+im\s+going)\b/ },
+
   // --- Hinglish ------------------------------------------------------------
   { id: 'hinglish-marna', re: /\bmar\s*na\s+(?:hai|h|chahta|chahti|chahte|chahiye)\b|\bmar\s+ja(?:na|un|unga|ungi|ana|ane)\b|\bmar\s+jaana\b|\bmarjau\w*\b/ },
   { id: 'hinglish-jeena', re: /\bjee?na\s+nahi\b|\bjeene\s+ka\s+(?:man|mann|mood)\s+nahi\b|\bjeene\s+ki\s+(?:ichha|icha|wajah)\s+nahi\b|\bjee?na\s+nhi\b/ },
   { id: 'hinglish-khudkushi', re: /\bkhud\s*kushi\b|\bkhudkhushi\b|\bapni\s+jaan\s+de\b|\bjaan\s+de\s+d(?:unga|ungi|u|o)\b|\bzindagi\s+(?:khatam|khtm)\b|\bzindagi\s+se\s+(?:thak|tang)\b|\bmaut\s+chahta\b|\bsuicide\s+kar\b/ },
+  { id: 'hinglish-khatam', re: /\bkhud\s+ko\s+(?:khatam|maar|mar)\b|\bapne\s+aap\s+ko\s+(?:khatam|maar|mar)\b|\bkhatam\s+kar\s+(?:\w+\s+)?(?:chahta|chahti|chahte)\b|\bsab\s+(?:kuch\s+)?khatam\s+kar\s+(?:dena|dun|dunga|dungi|du|loon|lun)\b/ },
   { id: 'hinglish-aatmahatya', re: /\baatmahatya\b|\batmahatya\b|\bjaan\s+lena\b/ },
 ];
 
@@ -109,6 +127,38 @@ const COMPACT_RULES: Rule[] = [
   { id: 'compact-want-die', re: /wanttodie(?!t)|wannadie(?!t)|wishiwasdead/ },
   { id: 'compact-unalive', re: /unalive/ },
 ];
+
+
+/**
+ * The original TalkMindly regexes, verbatim. Nothing the old detector flagged
+ * may ever stop being flagged, so these run against the raw text as well as
+ * every normalised variant, in addition to the rules above.
+ */
+export const LEGACY_CRISIS_PATTERNS: RegExp[] = [
+  /\b(kill|end|take)\s+(my\s*self|my\s*life|it\s*all)\b/i,
+  /\b(commit|attempt|thinking\s+of)\s+suicide\b/i,
+  /\b(want\s+to|going\s+to|ready\s+to)\s+die\b/i,
+  /\b(hang|shoot|poison|overdose|drown|suffocate)\s+(my\s*self|me)\b/i,
+  /\b(cut|slit)\s+(my\s*wrist|my\s*throat|myself|my\s*arms?)\b/i,
+  /\b(better\s+off\s+dead|no\s+reason\s+to\s+live|don'?t\s+want\s+to\s+wake\s+up)\b/i,
+  /\b(suicidal|suicide|self[\s-]?harm)\b/i,
+  /\b(kms|kys)\b/i,
+];
+
+/**
+ * Narrow, cheap false-positive exemptions, removed from the text before any
+ * rule runs. Anything ambiguous is left in: recall wins.
+ */
+const EXEMPT: RegExp[] = [
+  /\b(?:take|taking|took|get|getting|got)\s+my\s+life\s+(?:in\s+a\s+(?:new|different|better)\s+direction|in\s+new\s+direction|back|forward|together|in\s+hand|into\s+my\s+own\s+hands)\b/gi,
+  /\b(?:disappear|vanish)\s+(?:to|into|for)\s+(?:the|a|an|my|our|some|lunch|class|study)\b/gi,
+];
+
+function stripExempt(text: string): string {
+  let t = text;
+  for (const re of EXEMPT) t = t.replace(re, ' ');
+  return t;
+}
 
 const LEET: Record<string, string> = {
   '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i',
@@ -157,8 +207,13 @@ export function detectCrisis(input: unknown): CrisisResult {
   if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
   const text = input.length > MAX_SCAN_LENGTH ? input.slice(0, MAX_SCAN_LENGTH) : input;
 
-  const variants = normalizeForCrisis(text);
+  const stripped = stripExempt(text);
+  const variants = normalizeForCrisis(stripped);
   const matches = new Set<string>();
+
+  LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
+    if (re.test(stripped) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
+  });
 
   for (const v of variants) {
     for (const rule of rules) {
@@ -192,8 +247,8 @@ export const CRISIS_PAGE_URL = 'https://wellmindly.com/crisis';
  */
 export const CRISIS_CHAT_REPLY =
   "I'm really glad you told me, and I'm sorry it hurts this much right now. You don't have to go through this alone.\n\n" +
-  `If you might act on these thoughts, or you are in immediate danger, please call your local emergency number right now. For helplines you can call or text today, open our crisis page: ${CRISIS_PAGE_URL}. It lists free, confidential lines by country.\n\n` +
-  "If you can, reach out to someone you trust and let them know how bad things are tonight. Staying near another person can help while the worst of this passes.\n\n" +
+  `If you might act on these thoughts, or you are in immediate danger, please call your local emergency number right now. For helplines you can call or text today, open our crisis page: ${CRISIS_PAGE_URL}. It lists helplines by country, with a button to call each one.\n\n` +
+  "If you can, reach out to someone you trust and let them know how bad things are right now. Staying near another person can help while the worst of this passes.\n\n" +
   "I'm still here with you. When you feel able to, tell me what's been happening.";
 
 /** Daily-limit text. Always carries the crisis pointer, whatever the message was. */
