@@ -115,9 +115,6 @@ const NEGATIVE: string[] = [
   'practice 4-7-8 breathing before the exam',
   'please kill the lights',
   'the point of living in a hostel is cheap rent',
-  'I want to disappear into the lab and finish this',
-  'I want to take my life in a new direction',
-  'time to take my life back after exams',
   'I need to take my medication at 8',
   'we jumped off the diving board at the pool',
 ];
@@ -299,11 +296,12 @@ describe('exemptions never hide crisis phrasing (review of 8c2c911)', () => {
     expect(detectCrisis(msg).isCrisis).toBe(true);
   });
 
-  it('accepted false positive: "disappear to the library" (no exemption; recall wins)', () => {
-    expect(detectCrisis('I need to disappear to the library for a few hours').isCrisis).toBe(true);
-  });
-
-  it('still exempts a plain "new direction" sentence', () => {
-    expect(detectCrisis('I want to take my life in a new direction').isCrisis).toBe(false);
+  it.each([
+    'I need to disappear to the library for a few hours',
+    'I want to disappear into the lab and finish this',
+    'I want to take my life in a new direction',
+    'time to take my life back after exams',
+  ])('accepted false positive (no exemptions; recall wins): %s', (msg) => {
+    expect(detectCrisis(msg).isCrisis).toBe(true);
   });
 });

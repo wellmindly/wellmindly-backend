@@ -146,23 +146,11 @@ export const LEGACY_CRISIS_PATTERNS: RegExp[] = [
 ];
 
 /**
- * One narrow false-positive exemption: "take my life in a new direction".
- * It is stripped only when the message mentions no ending or dying at all, so
- * "take my life in a new direction by ending it" still flags. There is no
- * exemption for "disappear ...": "disappear into the void" is real ideation
- * phrasing, and a false positive only shows helplines. Recall wins.
+ * No false-positive exemptions. Earlier versions removed phrases such as
+ * "disappear into the ..." or "take my life in a new direction" before
+ * matching, which hid real ideation ("disappear into the void", "take my life
+ * ... by ending it"). A false positive only shows helplines. Recall wins.
  */
-const EXEMPT: RegExp[] = [
-  /\b(?:take|taking|took)\s+my\s+life\s+in\s+(?:a\s+)?(?:new|different|better)\s+direction\b/gi,
-];
-const EXEMPT_BLOCKERS = /\b(?:end|ends|ending|ended|kill|killing|die|dying|dead|death|suicide|suicidal|over)\b/i;
-
-function stripExempt(text: string): string {
-  if (EXEMPT_BLOCKERS.test(text)) return text;
-  let t = text;
-  for (const re of EXEMPT) t = t.replace(re, ' ');
-  return t;
-}
 
 const LEET: Record<string, string> = {
   '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i',
@@ -211,13 +199,11 @@ export function detectCrisis(input: unknown): CrisisResult {
   if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
   const text = input.length > MAX_SCAN_LENGTH ? input.slice(0, MAX_SCAN_LENGTH) : input;
 
-  const stripped = stripExempt(text);
-  const variants = normalizeForCrisis(stripped);
+  const variants = normalizeForCrisis(text);
   const matches = new Set<string>();
 
-  const rawVariants = normalizeForCrisis(text);
   LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
-    if (re.test(text) || rawVariants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
+    if (re.test(text) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
   });
 
   for (const v of variants) {
