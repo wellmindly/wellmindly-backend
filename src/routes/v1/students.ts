@@ -220,8 +220,14 @@ router.get('/sessions/me', async (req: AuthenticatedRequest, res: Response) => {
   const sessions = await prisma.counselorSession.findMany({
     where: { studentId: req.user?.sub, deletedAt: null },
     include: {
+      // Students only see who they are meeting: no phone or email of the counselor.
       counselor: {
-        include: { user: { select: { firstName: true, lastName: true, email: true } } },
+        select: {
+          id: true,
+          credentials: true,
+          avatarUrl: true,
+          user: { select: { firstName: true, lastName: true } },
+        },
       },
       studentFeedback: true,
     },

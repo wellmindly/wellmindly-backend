@@ -16,6 +16,14 @@ const transporter = hasSmtpConfig
     })
   : null;
 
+/** Log-safe form of an address: first character and domain only, never the full address. */
+export function redactEmail(address: unknown): string {
+  const text = Array.isArray(address) ? String(address[0] ?? '') : String(address ?? '');
+  const at = text.lastIndexOf('@');
+  if (at < 1) return '[redacted]';
+  return `${text[0]}***${text.slice(at)}`;
+}
+
 export interface EmailOptions {
   to: string;
   subject: string;
@@ -76,10 +84,10 @@ export async function sendEmail({ to, subject, html, bcc, from, sensitive }: Ema
       });
       const data = await response.json() as any;
       if (response.ok) {
-        console.log(`✉️ Email sent to ${to} (BCC: ${finalBcc.join(', ')}) via Resend API (id: ${data?.id})`);
+        console.log(`✉️ Email sent to ${redactEmail(to)} (BCC: ${finalBcc.length} recipient(s)) via Resend API (id: ${data?.id})`);
         return true;
       } else {
-        console.warn(`⚠️ Resend API initial attempt failed for ${to}:`, data);
+        console.warn(`⚠️ Resend API initial attempt failed for ${redactEmail(to)}:`, data);
         const retryResponse = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
@@ -96,14 +104,14 @@ export async function sendEmail({ to, subject, html, bcc, from, sensitive }: Ema
         });
         const retryData = await retryResponse.json() as any;
         if (retryResponse.ok) {
-          console.log(`✉️ Email sent to ${to} via Resend API fallback (id: ${retryData?.id})`);
+          console.log(`✉️ Email sent to ${redactEmail(to)} via Resend API fallback (id: ${retryData?.id})`);
           return true;
         } else {
-          console.error(`❌ Resend API error sending email to ${to}:`, retryData);
+          console.error(`❌ Resend API error sending email to ${redactEmail(to)}:`, retryData);
         }
       }
     } catch (resendErr) {
-      console.error(`❌ Failed to send email via Resend API to ${to}:`, resendErr);
+      console.error(`❌ Failed to send email via Resend API to ${redactEmail(to)}:`, resendErr);
     }
   }
 
@@ -117,10 +125,10 @@ export async function sendEmail({ to, subject, html, bcc, from, sensitive }: Ema
         subject,
         html,
       });
-      console.log(`✉️ Email sent to ${to} (BCC: ${finalBcc.join(', ')}) via SMTP`);
+      console.log(`✉️ Email sent to ${redactEmail(to)} (BCC: ${finalBcc.length} recipient(s)) via SMTP`);
       return true;
     } catch (err) {
-      console.error(`❌ Failed to send email via SMTP to ${to}:`, err);
+      console.error(`❌ Failed to send email via SMTP to ${redactEmail(to)}:`, err);
       logToConsoleFallback(to, subject, html, sensitive);
       return false;
     }
@@ -135,7 +143,7 @@ function logToConsoleFallback(to: string, subject: string, html: string, sensiti
   // In production, server logs must not become a second delivery channel for
   // one-time codes and reset/invite links.
   if (sensitive && process.env.NODE_ENV === 'production') {
-    console.warn(`Email to ${to} ("${subject}") was not delivered by any provider; content withheld from logs.`);
+    console.warn(`Email to ${redactEmail(to)} ("${subject}") was not delivered by any provider; content withheld from logs.`);
     return;
   }
   // Pull code or link out of HTML template if possible
@@ -147,7 +155,7 @@ function logToConsoleFallback(to: string, subject: string, html: string, sensiti
   console.log(`
 ==================================================
 📧  WELLMINDLY EMAIL NOTIFICATION (FALLBACK CONSOLE LOG)
-To: ${to}
+To: ${redactEmail(to)}
 Subject: ${subject}
 ${code ? `Code: ${code}\n` : ''}${link ? `Link: ${link}\n` : ''}==================================================
   `);
