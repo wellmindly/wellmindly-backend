@@ -66,6 +66,43 @@ describe('GET /api/students/hotlines (served from prisma/data/hotlines.json)', (
   });
 });
 
+describe('GET /api/students/hotlines verified corrections', () => {
+  const find = (list: H[], country: string, re: RegExp) =>
+    list.find((h) => h.country === country && re.test(h.name));
+
+  it('has the full national numbers for Spain (717 003 717 and 024)', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    const esperanza = find(list, 'Spain', /Esperanza/i);
+    expect(esperanza?.phone).toBe('717003717');
+    expect(esperanza?.description).toContain('717 003 717');
+    expect(esperanza?.description).not.toContain('003 717 717');
+    expect(find(list, 'Spain', /024/)?.phone).toBe('024');
+  });
+
+  it('has complete 116 numbers for Slovenia', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    expect(find(list, 'Slovenia', /Samarijan/i)?.phone).toBe('116123');
+    expect(find(list, 'Slovenia', /^TOM/)?.phone).toBe('116111');
+    expect(find(list, 'Slovenia', /Ženska/)?.phone).toBe('+38631233211');
+    for (const h of list.filter((x) => x.country === 'Slovenia')) {
+      expect(h.phone).not.toBe('116');
+      expect(h.phone).not.toBe('+386');
+    }
+  });
+
+  it('does not link Samaritans Mumbai to a domain that no longer belongs to it', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    const h = find(list, 'India', /Samaritans Mumbai/);
+    expect(h?.phone).toBe('+918422984528');
+    expect(h?.website).toBe('');
+  });
+
+  it('lists 988 for Canada', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    expect(list.some((h) => h.country === 'Canada' && h.phone === '988')).toBe(true);
+  });
+});
+
 describe('GET /api/students/hotlines fallback', () => {
   afterEach(() => {
     vi.doUnmock('fs');
