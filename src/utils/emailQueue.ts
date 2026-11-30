@@ -1,4 +1,4 @@
-import { sendEmail, EmailOptions } from './mailer';
+import { sendEmail, EmailOptions, redactEmail } from './mailer';
 
 interface QueuedEmail {
   id: string;
@@ -31,9 +31,9 @@ async function processQueue(): Promise<void> {
 
     try {
       await sendEmail(item.options);
-      console.log(`[EmailQueue] Sent email '${item.options.subject}' to ${item.options.to}`);
+      console.log(`[EmailQueue] Sent email '${item.options.subject}' to ${redactEmail(item.options.to)}`);
     } catch (err) {
-      console.error(`[EmailQueue Error] Delivery failed for ${item.options.to}:`, err);
+      console.error(`[EmailQueue Error] Delivery failed for ${redactEmail(item.options.to)}:`, err);
       if (item.attempts < 3) {
         item.attempts += 1;
         emailQueue.push(item); // Retry later

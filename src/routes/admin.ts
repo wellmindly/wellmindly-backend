@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
+import type { AuthenticatedRequest } from '../middleware/rbac';
 import { parseStoredClassification } from '../utils/ai';
 import { TalkStatus } from '../generated/prisma/enums';
 import { uploadToS3 } from '../utils/s3';
@@ -370,7 +371,14 @@ router.get(
         orderBy: { completedAt: 'desc' },
       });
 
-      res.status(200).json({ quizResults });
+      // The stored classification is a JSON blob holding the student's raw answers and AI text.
+      // The list only needs the label; full detail is served by GET /quiz-results/:id (access logged).
+      const summaries = quizResults.map((r) => ({
+        ...r,
+        classification: parseStoredClassification(r.classification).classification,
+      }));
+
+      res.status(200).json({ quizResults: summaries });
     } catch (error) {
       console.error('Error fetching quiz results:', error);
       res.status(500).json({ error: 'Failed to fetch quiz results' });
@@ -417,6 +425,11 @@ router.get(
       if (!quizResult) {
         return res.status(404).json({ error: 'Quiz result not found' });
       }
+
+      // Audit trail for access to a student's raw answers: ids only, never the answers.
+      console.info(
+        `[audit] admin ${(req as AuthenticatedRequest).user?.sub ?? 'unknown'} viewed quiz result ${quizResult.id} of student ${quizResult.userId}`
+      );
 
       res.status(200).json({ quizResult });
     } catch (error) {
