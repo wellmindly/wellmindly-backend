@@ -7,6 +7,7 @@ import { queueEmail } from '../../utils/emailQueue';
 import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { normalizeAvatarUrl } from './counselors';
+import { parsePagination } from '../../utils/pagination';
 import {
   closeInvitationFor,
   findActivatedCounselorEmails,
@@ -330,8 +331,17 @@ const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
     if (endDate) where.startTime.lte = endDate;
   }
 
+  // Optional ?page=&limit=; the default window is large so the calendar (which sends
+  // no paging params) keeps getting everything for realistic data sizes. The total
+  // is exposed in X-Total-Count so the response body stays a bare array.
+  const { limit, skip } = parsePagination(req.query as Record<string, unknown>, { defaultLimit: 2000, maxLimit: 2000 });
+  const total = await prisma.counselorSession.count({ where });
+  res.setHeader('X-Total-Count', String(total));
+
   const sessions = await prisma.counselorSession.findMany({
     where,
+    skip,
+    take: limit,
     include: {
       counselor: {
         include: {
@@ -344,7 +354,7 @@ const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
         select: { id: true, firstName: true, lastName: true, email: true },
       },
     },
-    orderBy: { startTime: 'asc' },
+    orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
   });
 
   sendSuccess(res, sessions);

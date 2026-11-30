@@ -6,6 +6,7 @@ import { parseStoredClassification } from '../utils/ai';
 import { TalkStatus } from '../generated/prisma/enums';
 import { uploadToS3 } from '../utils/s3';
 import { parseImageUpload } from '../utils/imageUpload';
+import { parsePagination } from '../utils/pagination';
 import {
   getAllowedDomains,
   getBypassEmails,
@@ -176,13 +177,19 @@ router.get(
   '/students',
   authenticateJWT,
   authorizeRoles('ADMIN'),
-  async (_req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
     try {
-      const students = await prisma.user.findMany({
-        // The v1 analytics endpoint counts students with `deletedAt: null`, so
-        // without the same filter here the admin list is longer than the
-        // headline figure sitting above it.
-        where: { role: 'STUDENT', deletedAt: null },
+      const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 2000, maxLimit: 2000 });
+      // The v1 analytics endpoint counts students with `deletedAt: null`, so
+      // without the same filter here the admin list is longer than the
+      // headline figure sitting above it.
+      const studentWhere = { role: 'STUDENT' as const, deletedAt: null };
+      const [total, students] = await Promise.all([
+        prisma.user.count({ where: studentWhere }),
+        prisma.user.findMany({
+        where: studentWhere,
+        skip,
+        take: limit,
         select: {
           id: true,
           email: true,
@@ -196,9 +203,10 @@ router.get(
             },
           },
         },
-        orderBy: { createdAt: 'desc' },
-      });
-      res.status(200).json({ students });
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        }),
+      ]);
+      res.status(200).json({ students, total, page, limit });
     } catch (error) {
       console.error('Error fetching students:', error);
       res.status(500).json({ error: 'Failed to fetch students' });
@@ -349,8 +357,13 @@ router.get(
       const quizId = req.query.quizId as string | undefined;
       const where = quizId ? { quizId } : {};
 
-      const quizResults = await prisma.quizResult.findMany({
+      const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 2000, maxLimit: 2000 });
+      const [total, quizResults] = await Promise.all([
+        prisma.quizResult.count({ where }),
+        prisma.quizResult.findMany({
         where,
+        skip,
+        take: limit,
         include: {
           user: {
             select: {
@@ -368,8 +381,9 @@ router.get(
             },
           },
         },
-        orderBy: { completedAt: 'desc' },
-      });
+        orderBy: [{ completedAt: 'desc' }, { id: 'asc' }],
+        }),
+      ]);
 
       // The stored classification is a JSON blob holding the student's raw answers and AI text.
       // The list only needs the label; full detail is served by GET /quiz-results/:id (access logged).
@@ -378,7 +392,7 @@ router.get(
         classification: parseStoredClassification(r.classification).classification,
       }));
 
-      res.status(200).json({ quizResults: summaries });
+      res.status(200).json({ quizResults: summaries, total, page, limit });
     } catch (error) {
       console.error('Error fetching quiz results:', error);
       res.status(500).json({ error: 'Failed to fetch quiz results' });

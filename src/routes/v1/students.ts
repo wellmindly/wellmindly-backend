@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import prisma from '../../lib/prisma';
 import { authenticateJWT, requireRoles, AuthenticatedRequest } from '../../middleware/rbac';
 import { sendSuccess, sendError } from '../../utils/response';
-import { generateBookableSlots } from '../../services/slotGenerator';
+import { generateBookableSlots, generateBookableSlotsForCounselors } from '../../services/slotGenerator';
 import { bookSessionTransaction } from '../../services/bookingService';
 import { logAuditEvent } from '../../utils/auditLogger';
 import { queueEmail } from '../../utils/emailQueue';
@@ -86,19 +86,23 @@ router.get('/counselors/slots', async (req: AuthenticatedRequest, res: Response)
     include: { user: { select: { firstName: true, lastName: true, email: true } } },
   });
 
-  const counselorSlotResults = await Promise.all(
-    activeCounselors.map(async (c) => {
-      const slots = await generateBookableSlots(c.id, startDateUtc, endDateUtc);
-      const availableSlots = slots.filter((s) => s.isAvailable);
-      return {
-        counselorId: c.id,
-        name: `${c.user.firstName} ${c.user.lastName}`,
-        specializations: c.specializations,
-        availableSlotsCount: availableSlots.length,
-        slots,
-      };
-    })
+  // One batched set of queries for all counselors (was 3 queries per counselor).
+  const slotsByCounselor = await generateBookableSlotsForCounselors(
+    activeCounselors.map((c) => c.id),
+    startDateUtc,
+    endDateUtc
   );
+  const counselorSlotResults = activeCounselors.map((c) => {
+    const slots = slotsByCounselor.get(c.id) ?? [];
+    const availableSlots = slots.filter((s) => s.isAvailable);
+    return {
+      counselorId: c.id,
+      name: `${c.user.firstName} ${c.user.lastName}`,
+      specializations: c.specializations,
+      availableSlotsCount: availableSlots.length,
+      slots,
+    };
+  });
 
   sendSuccess(res, counselorSlotResults);
 });
