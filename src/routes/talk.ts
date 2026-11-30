@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { evaluateContentSafety } from '../utils/ai';
+import { detectCrisis } from '../lib/crisisDetection';
+import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
 
@@ -32,6 +34,17 @@ async function moderateBeforeCreate(content: string): Promise<{
         outputTokens: safety.outputTokens,
       };
     }
+    if (safety.aiUnavailable) {
+      // Fail safe: the semantic safety check did not run, so do not publish unreviewed.
+      // Held as PENDING, which the admin moderation queue already lists.
+      return {
+        status: TalkStatus.PENDING,
+        moderationReason: 'Automated safety review was unavailable. Held for manual review.',
+        isCrisis: false,
+        inputTokens: safety.inputTokens,
+        outputTokens: safety.outputTokens,
+      };
+    }
     if (!safety.isSafe) {
       return {
         status: TalkStatus.REJECTED,
@@ -50,9 +63,20 @@ async function moderateBeforeCreate(content: string): Promise<{
     };
   } catch (err) {
     console.error('[moderateBeforeCreate] error:', err);
+    // Fail safe, never open: the deterministic detector stands on its own,
+    // and anything else is held for a human instead of being published.
+    if (detectCrisis(content).isCrisis) {
+      return {
+        status: TalkStatus.FLAGGED,
+        moderationReason: 'Safety alert: Crisis content detected. Pending clinical team review.',
+        isCrisis: true,
+        inputTokens: 0,
+        outputTokens: 0,
+      };
+    }
     return {
-      status: TalkStatus.APPROVED,
-      moderationReason: null,
+      status: TalkStatus.PENDING,
+      moderationReason: 'Automated safety review failed. Held for manual review.',
       isCrisis: false,
       inputTokens: 0,
       outputTokens: 0,
@@ -420,13 +444,10 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       return;
     }
 
-    const BANNED_WORDS = [
-      'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'nigger', 'retard', 'faggot',
-      'suck', 'dick', 'cock', 'pussy', 'sex', 'boobs', 'penis', 'vagina', 'cum', 'horny',
-      'blowjob', 'whore', 'slut'
-    ];
-    const lowerContent = content.toLowerCase();
-    const hasProfanity = BANNED_WORDS.some(word => lowerContent.includes(word));
+    // Crisis detection runs BEFORE the profanity filter. A student who swears while
+    // saying they want to die must reach the crisis path (flag + support message),
+    // never a "keep it friendly" rejection.
+    const hasProfanity = !detectCrisis(content).isCrisis && containsProfanity(content);
     if (hasProfanity) {
       res.status(400).json({ error: 'Please keep your message friendly and supportive. Profanity or explicit content is not allowed.' });
       return;
@@ -532,7 +553,9 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       ? "What you wrote has been kept off the board for now, and someone on our team will read it. That review is not instant, and we are not an emergency service - so if you need help sooner, the people on the next page can talk to you today."
       : moderation.status === TalkStatus.REJECTED
         ? "That one hasn't gone up on the board. It's on your screen with a note about why, and nobody else can see it."
-        : "Note dropped on the wall successfully.";
+        : moderation.status === TalkStatus.PENDING
+          ? "Your note is saved and waiting for a quick review before it goes up on the board."
+          : "Note dropped on the wall successfully.";
 
     res.status(201).json({
       note: shapedNote,
@@ -561,13 +584,10 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
       return;
     }
 
-    const BANNED_WORDS = [
-      'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'nigger', 'retard', 'faggot',
-      'suck', 'dick', 'cock', 'pussy', 'sex', 'boobs', 'penis', 'vagina', 'cum', 'horny',
-      'blowjob', 'whore', 'slut'
-    ];
-    const lowerContent = content.toLowerCase();
-    const hasProfanity = BANNED_WORDS.some(word => lowerContent.includes(word));
+    // Crisis detection runs BEFORE the profanity filter. A student who swears while
+    // saying they want to die must reach the crisis path (flag + support message),
+    // never a "keep it friendly" rejection.
+    const hasProfanity = !detectCrisis(content).isCrisis && containsProfanity(content);
     if (hasProfanity) {
       res.status(400).json({ error: 'Please keep your message friendly and supportive. Profanity or explicit content is not allowed.' });
       return;
@@ -644,7 +664,9 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
       ? "What you wrote has been kept off the board for now, and someone on our team will read it. That review is not instant, and we are not an emergency service - so if you need help sooner, the people on the next page can talk to you today."
       : moderation.status === TalkStatus.REJECTED
         ? "That one hasn't gone up on the board. It's on your screen with a note about why, and nobody else can see it."
-        : "Reply added.";
+        : moderation.status === TalkStatus.PENDING
+          ? "Your reply is saved and waiting for a quick review before it goes up."
+          : "Reply added.";
 
     res.status(201).json({
       reply: shapedReply,

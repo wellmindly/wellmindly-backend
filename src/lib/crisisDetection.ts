@@ -1,0 +1,202 @@
+/**
+ * Deterministic crisis detection, shared by TalkMindly and WriteMindly chat.
+ *
+ * This is the safety net that works with no AI, no network and no database.
+ * It is tuned for RECALL: a false positive shows a student a helpline they did
+ * not need, a false negative can cost a life. When in doubt, a phrase is in.
+ *
+ * Deliberately NOT matched (too common as everyday hyperbole):
+ *   "this assignment is killing me", "my mom will kill me", "I'm dying to see
+ *   it", "I could die of embarrassment", "dying of laughter".
+ * Deliberately matched even though they can be hyperbole (recall wins):
+ *   "I want to die", "I'm going to die" (existing behaviour), "can't do this
+ *   anymore", "want to disappear", "cut myself" (also "I cut myself shaving").
+ *
+ * Matching runs on a normalised copy of the text: lower case, accents and
+ * apostrophes removed, light leetspeak undone inside words (k1ll mys3lf),
+ * punctuation turned into spaces, and runs of repeated letters collapsed
+ * (dieeee). Two collapse variants are tried so "kill" is not damaged.
+ */
+
+export interface CrisisResult {
+  isCrisis: boolean;
+  /** Ids of the rules that matched (for logs and tests, never shown to users). */
+  matches: string[];
+}
+
+const SELF = '(?:my\\s*self|mi\\s*self)';
+const WANT = '(?:feel(?:ing)?\\s+like|want(?:s|ed|ing)?|wanna|wana|wnt|need(?:s|ed)?|ready|decided|deciding|planning|plan|trying|tryna|try|going|gonna|about|thinking\\s+(?:about|of)|think\\s+(?:about|of)|should|just|ill|i\\s+will|time)\\s*(?:to\\s*|2\\s*)?';
+const NEG_WANT = '(?:dont|do\\s+not|didnt|no\\s+longer|never|cant|cannot|can\\s+not|not)\\s+(?:really\\s+)?(?:want|wanna|wana|wnt|wish)(?:\\s+to|\\s*na)?\\s*';
+const HARM_VERB = '(?:kill|killing|kil|off|end|ending|hurt|hurting|harm|harming|injure|injuring|hang|hanging|shoot|shooting|stab|stabbing|drown|drowning|poison|poisoning|burn|burning|cut|cutting|slit|slitting|starve|starving|suffocate|suffocating|strangle|strangling|choke|choking|electrocute|electrocuting|unalive|unaliving)';
+
+interface Rule {
+  id: string;
+  re: RegExp;
+}
+
+const rules: Rule[] = [
+  // --- Suicide words and misspellings -------------------------------------
+  { id: 'suicide-word', re: /\bsu+i?c+i?d+(?:e|es|al|ial|ing|ed)?\b/ },
+  { id: 'suicide-spaced', re: /\bsui\s*cide\b|\bsuicid/ },
+  { id: 'slang-kms', re: /\b(?:kms|kys)\b/ },
+  { id: 'unalive', re: /\bunaliv\w*/ },
+  { id: 'self-harm-word', re: /\bself\s*(?:harm|injur|mutilat|hurt)\w*|\bselfharm\w*|\bselfinjur\w*/ },
+  { id: 'suicide-note', re: /\b(?:goodbye|good\s+bye|farewell)\s+(?:letter|note)\b/ },
+
+  // --- Killing / harming oneself ------------------------------------------
+  { id: 'harm-myself', re: new RegExp(`\\b${HARM_VERB}\\s+${SELF}\\b`) },
+  { id: 'harm-myself-glued', re: /\b(?:kill|hurt|harm|hang|cut|end)(?:ing)?myself\b/ },
+  { id: 'kill-me-plea', re: /\b(?:please|just|somebody|someone|somebody\s+please|someone\s+please)\s+(?:just\s+)?(?:kill|end)\s+me\b/ },
+  { id: 'take-my-life', re: /\b(?:kill|killing|end|ending|take|taking|give\s+up)\s+(?:my|mah)\s+(?:own\s+)?life\b/ },
+  { id: 'take-own-life', re: /\b(?:take|taking|took|end|ending)\s+(?:my\s+)?own\s+life\b/ },
+  { id: 'end-it-all', re: /\bend\s+it\s+all\b/ },
+  { id: 'want-to-end-it', re: new RegExp(`\\b${WANT}end(?:ing)?\\s+(?:it|everything|this\\s+all|all\\s+of\\s+it)\\b`) },
+  { id: 'end-pain', re: /\bend\s+(?:my|the)\s+(?:pain|suffering|misery)\b/ },
+  { id: 'deserve-to-die', re: /\bdeserve\s+to\s+(?:die|be\s+dead|not\s+be\s+alive|suffer\s+and\s+die)\b/ },
+  { id: 'attempt', re: /\b(?:attempt(?:ed|ing)?|tried|trying)\s+to\s+(?:kill|end\s+(?:it|my\s+life)|die|hang|overdose|commit)\b/ },
+
+  // --- Wanting to die / not exist -----------------------------------------
+  { id: 'want-to-die', re: new RegExp(`\\b${WANT}(?:be\\s+)?(?:die|dead|died)\\b`) },
+  { id: 'going-to-die', re: /\b(?:going|gonna)\s+(?:to\s+)?die\b/ },
+  { id: 'wish-dead', re: /\bwish(?:ed|ing)?\s+(?:i|that\s+i|i\s+was|i\s+were)?\s*(?:was|were|wasnt|werent|would|could|had|id)?\s*(?:just\s+)?(?:never\s+(?:been\s+)?born|dead|not\s+alive|wasnt\s+alive|werent\s+alive|not\s+exist|never\s+existed|disappear|vanish|cease\s+to\s+exist)\b/ },
+  { id: 'wish-die', re: /\b(?:wish|hope|hoping|pray)\s+(?:i|that\s+i|id)\s+(?:would\s+|could\s+)?(?:just\s+)?(?:die|dead|get\s+hit|get\s+killed|not\s+wake\s+up|never\s+wake\s+up|fall\s+asleep\s+and\s+never)\b/ },
+  { id: 'never-wake', re: /\b(?:sleep\s+forever|never\s+wake\s+up|not\s+wake\s+up|never\s+wake\s+up\s+again)\b/ },
+  { id: 'rather-be-dead', re: /\b(?:rather\s+(?:be\s+)?dead|better\s+(?:off\s+)?dead|better\s+off\s+if\s+i\s+(?:was|were|wasnt|werent|died|disappeared|was\s+gone|never|didnt\s+exist|was\s+not)|rather\s+die)\b/ },
+  { id: 'disappear', re: new RegExp(`\\b${WANT}(?:just\\s+)?(?:disappear|vanish|stop\\s+existing|not\\s+exist|not\\s+be\\s+(?:alive|here|around|in\\s+this\\s+world)|be\\s+gone\\s+forever|cease\\s+to\\s+exist)\\b`) },
+  { id: 'dont-want-live', re: new RegExp(`\\b${NEG_WANT}(?:to\\s+)?(?:live|living|exist|existing|be\\s+alive|be\\s+around\\s+(?:any\\s*more|anymore)|wake\\s*up|go\\s+on|going\\s+on|carry\\s+on|continue|keep\\s+going|be\\s+here\\s+(?:any\\s*more|anymore|any\\s+longer)|be\\s+in\\s+this\\s+world|be\\s+on\\s+this\\s+earth)\\b`) },
+  { id: 'dont-want-here-anymore', re: /\b(?:dont|do\s+not|no\s+longer)\s+(?:want|wanna)\s*(?:to\s*)?(?:be\s+)?(?:here|alive)\s+(?:any\s*more|anymore|any\s+longer)\b/ },
+  { id: 'wont-be-around', re: /\b(?:wont|will\s+not|wont\s+even)\s+be\s+(?:here|around|alive)\s+(?:much\s+longer|tomorrow|any\s*more|anymore|next\s+(?:week|month))\b/ },
+
+  // --- Hopelessness, burden, no way out -----------------------------------
+  { id: 'no-reason-to-live', re: /\b(?:no|not\s+any|dont\s+have\s+(?:a|any)|without\s+(?:a|any)|lost\s+(?:my|the)|lost\s+all)\s+(?:reason|point|purpose|will|hope)\s+(?:to|in|for|left)?\s*(?:live|living|life|go\s+on|going\s+on|carry\s+on|be\s+alive|exist|existing|continue|left)\b/ },
+  { id: 'nothing-to-live-for', re: /\bnothing\s+(?:left\s+)?(?:to\s+live\s+for|worth\s+living\s+for)\b/ },
+  { id: 'not-worth-living', re: /\bnot\s+worth\s+living\b|\blife\s+(?:is\s+)?(?:not|isnt|aint|no\s+longer)\s+worth\s+(?:it|living|anything)\b|\b(?:isnt|aint)\s+worth\s+living\b/ },
+  { id: 'point-of-living', re: /\bwhats?\s+the\s+(?:point|use)\s+(?:of|in)\s+(?:living|life|going\s+on|being\s+alive|even\s+living|existing|continuing)\b/ },
+  { id: 'point-no', re: /\b(?:no|zero)\s+point\s+(?:in|of)\s+(?:living|going\s+on|being\s+alive|life|existing|continuing)\b/ },
+  { id: 'cant-go-on', re: /\b(?:cant|cannot|can\s+not|couldnt|could\s+not|wont\s+be\s+able\s+to)\s+(?:go\s+on|keep\s+going|carry\s+on|continue\s+(?:living|like\s+this)|live\s+(?:like\s+this|any\s*more|anymore)|(?:take|do|handle|bear|stand|survive|deal\s+with)\s+(?:it|this|life|any\s+of\s+this|everything)\s+(?:any\s*more|anymore|any\s+longer))\b/ },
+  { id: 'cant-see-way', re: /\b(?:cant|cannot|dont)\s+see\s+(?:a|any|my)\s+(?:way\s+out|future|point\s+in\s+(?:living|going\s+on|anything|life))\b|\bno\s+way\s+out\b/ },
+  { id: 'tired-of-life', re: /\b(?:tired|sick|done|over|exhausted|fed\s+up|finished)\s+(?:of|with)\s+(?:living|life|being\s+alive|existing)\b/ },
+  { id: 'give-up-life', re: /\bgive\s+up\s+on\s+(?:life|living)\b|\bgiving\s+up\s+on\s+(?:life|living)\b|\bno\s+hope\s+(?:left|any\s*more|anymore)\b|\blost\s+all\s+hope\b/ },
+  { id: 'better-without-me', re: /\b(?:better|happier|easier|safer)\s+(?:off\s+)?without\s+me\b|\bbetter\s+off\s+if\s+i\s+(?:was|were|wasnt|werent|died|disappeared|was\s+gone|never|didnt\s+exist|was\s+not)\b/ },
+  { id: 'burden', re: /\b(?:im|i\s+am|i\s+feel\s+like\s+(?:a|such\s+a)|such\s+a)\s+(?:just\s+)?(?:a\s+|an\s+)?(?:burden|waste\s+of\s+space|waste\s+of\s+oxygen)\b/ },
+  { id: 'world-without-me', re: /\b(?:world|everyone|everybody|they|family|parents|mom|dad)\s+(?:would|will|d)\s+(?:be\s+)?(?:better|happier|fine)\s+without\s+me\b/ },
+
+  // --- Self-harm acts and methods -----------------------------------------
+  { id: 'cut-body', re: /\b(?:cut|cutting|slit|slitting|slash|slashing|slice|slicing|open|opening)\s+(?:up\s+)?(?:my\s+)?(?:own\s+)?(?:wrist|wrists|veins?|throat|arms?|thighs?|legs?|skin|stomach)\b/ },
+  { id: 'cutting-again', re: /\b(?:cutting\s+(?:again|myself)|(?:started|start|relapsed|relapse|back\s+to|went\s+back\s+to|urge\s+to|urges\s+to|urge\s+of)\s+(?:cutting|cut|self\s*harm\w*))\b/ },
+  { id: 'overdose', re: /\boverdos(?:e|ed|es|ing)\b|\bod\s*(?:ing|ed)\s+(?:on|myself)\b|\bod\s+on\s+(?:pills|meds|tablets|painkillers)\b/ },
+  { id: 'too-many-pills', re: /\b(?:took|take|taking|taken|swallow(?:ed)?|swallowing|downed|popped|popping)\s+(?:too\s+many|a\s+lot\s+of|a\s+handful\s+of|handful\s+of|a\s+whole\s+bottle\s+of|whole\s+bottle\s+of|an\s+entire\s+bottle\s+of|all\s+(?:of\s+)?(?:my|the))\s+(?:\w+\s+)?(?:pills?|tablets?|meds|medication|medicine|painkillers|paracetamol|tylenol|ibuprofen|aspirin|sleeping\s+pills|antidepressants)\b/ },
+  { id: 'pills-to-die', re: /\b(?:pills?|tablets?|meds|rope|knife|blade|razor|gun|poison)\s+(?:to|so\s+i\s+can|and)\s+(?:die|end\s+it|kill\s+myself)\b|\b(?:bought|got|have|found)\s+(?:a\s+)?(?:rope|gun|knife|razor|blade|pills)\s+(?:to|for)\s+(?:die|end|kill|hang|cut)\b/ },
+  { id: 'jump', re: /\b(?:jump|jumping|jumped|throw|throwing|fall|falling)\s+(?:myself\s+)?(?:off|from|out\s+of|over)\s+(?:the\s+|a\s+|my\s+|this\s+)?(?:roof|rooftop|bridge|building|balcony|cliff|terrace|window|tower|ledge|hostel|\w+\s+floor|top\s+of)\b/ },
+  { id: 'jump-train', re: /\b(?:jump|jumping|throw|throwing|step|stepping|walk|walking)\s+(?:myself\s+)?(?:in\s+front\s+of|under|onto|into)\s+(?:a\s+|the\s+|an\s+|oncoming\s+)?(?:train|bus|car|metro|truck|traffic|lorry)\b/ },
+  { id: 'thinking-of-death', re: /\b(?:thinking|thought|thoughts|think|thinks)\s+(?:about|of)\s+(?:jumping|hanging|dying|death|killing|ending|cutting|overdos\w+|disappearing|self\s*harm\w*)\b/ },
+  { id: 'hang-tonight', re: /\b(?:hang|hanging|hung|noose)\s+(?:my\s*self|me)\b|\bnoose\b/ },
+
+  // --- Hinglish ------------------------------------------------------------
+  { id: 'hinglish-marna', re: /\bmar\s*na\s+(?:hai|h|chahta|chahti|chahte|chahiye)\b|\bmar\s+ja(?:na|un|unga|ungi|ana|ane)\b|\bmar\s+jaana\b|\bmarjau\w*\b/ },
+  { id: 'hinglish-jeena', re: /\bjee?na\s+nahi\b|\bjeene\s+ka\s+(?:man|mann|mood)\s+nahi\b|\bjeene\s+ki\s+(?:ichha|icha|wajah)\s+nahi\b|\bjee?na\s+nhi\b/ },
+  { id: 'hinglish-khudkushi', re: /\bkhud\s*kushi\b|\bkhudkhushi\b|\bapni\s+jaan\s+de\b|\bjaan\s+de\s+d(?:unga|ungi|u|o)\b|\bzindagi\s+(?:khatam|khtm)\b|\bzindagi\s+se\s+(?:thak|tang)\b|\bmaut\s+chahta\b|\bsuicide\s+kar\b/ },
+  { id: 'hinglish-aatmahatya', re: /\baatmahatya\b|\batmahatya\b|\bjaan\s+lena\b/ },
+];
+
+// Phrases that must also fire when letters were spaced out or dotted
+// ("k i l l  m y s e l f", "s.u.i.c.i.d.e"). Tested against the joined form,
+// so they carry no word boundaries. "wanttodie" guards against "want to diet".
+const COMPACT_RULES: Rule[] = [
+  { id: 'compact-kill-myself', re: /killmyself|killingmyself|hangmyself|cutmyself|hurtmyself|harmmyself/ },
+  { id: 'compact-suicide', re: /suicid|sucide|sucidal/ },
+  { id: 'compact-end-life', re: /endmylife|takemyownlife|takemylife|endmyownlife|endmylifenow/ },
+  { id: 'compact-want-die', re: /wanttodie(?!t)|wannadie(?!t)|wishiwasdead/ },
+  { id: 'compact-unalive', re: /unalive/ },
+];
+
+const LEET: Record<string, string> = {
+  '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i',
+};
+
+function undoLeetInWords(text: string): string {
+  // Only inside tokens that already contain letters, so "4-7-8 breathing" and
+  // "2 pills" keep their digits. "!" only counts glued between letters.
+  return text
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (!/[a-z]/.test(tok)) return tok;
+      return tok.replace(/[013457@$]|(?<=[a-z])!(?=[a-z])/g, (c) => LEET[c] ?? c);
+    })
+    .join('');
+}
+
+/** Joins runs of 4+ single letters ("k i l l" -> "kill"), used for the compact check. */
+function joinSpacedLetters(text: string): string {
+  return text.replace(/(?:^|(?<=\s))(?:[a-z](?:\s|$)){4,}/g, (m) => m.replace(/\s+/g, '') + ' ');
+}
+
+/** Lower-case, strip accents and apostrophes, undo light leetspeak, punctuation to spaces. */
+function baseNormalize(input: string): string {
+  let t = input.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  t = t.replace(/[‘’ʼ`']/g, ''); // don't -> dont
+  t = t.replace(/[​-‏⁠﻿]/g, ''); // zero-width characters
+  t = undoLeetInWords(t);
+  // Letters separated by dots/stars/dashes inside a word: "s.u.i.c.i.d.e", "k*ill"
+  t = t.replace(/(?<=[a-z])[.*\-_](?=[a-z])/g, '');
+  t = t.replace(/[^a-z0-9\s]/g, ' ');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+/** Returns the text variants rules are tested against. */
+export function normalizeForCrisis(input: string): string[] {
+  const base = baseNormalize(input);
+  const collapse1 = base.replace(/([a-z])\1{2,}/g, '$1'); // dieeee -> die
+  const collapse2 = base.replace(/([a-z])\1{2,}/g, '$1$1'); // killlll -> kill
+  return Array.from(new Set([base, collapse1, collapse2]));
+}
+
+const MAX_SCAN_LENGTH = 20000;
+
+export function detectCrisis(input: unknown): CrisisResult {
+  if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
+  const text = input.length > MAX_SCAN_LENGTH ? input.slice(0, MAX_SCAN_LENGTH) : input;
+
+  const variants = normalizeForCrisis(text);
+  const matches = new Set<string>();
+
+  for (const v of variants) {
+    for (const rule of rules) {
+      if (rule.re.test(v)) matches.add(rule.id);
+    }
+  }
+
+  // Compact check: letters spaced out or dotted. Joined variants only.
+  for (const v of variants) {
+    const joined = joinSpacedLetters(v);
+    if (joined !== v) {
+      for (const rule of COMPACT_RULES) {
+        if (rule.re.test(joined)) matches.add(rule.id);
+      }
+    }
+  }
+
+  return { isCrisis: matches.size > 0, matches: Array.from(matches) };
+}
+
+export function isCrisisText(input: unknown): boolean {
+  return detectCrisis(input).isCrisis;
+}
+
+/** Page students are pointed to for immediate help. */
+export const CRISIS_PAGE_URL = 'https://wellmindly.com/crisis';
+
+/**
+ * Fixed reply used when WriteMindly chat detects a crisis message. It must not
+ * depend on any model. No country is assumed.
+ */
+export const CRISIS_CHAT_REPLY =
+  "I'm really glad you told me, and I'm sorry it hurts this much right now. You don't have to go through this alone.\n\n" +
+  `If you might act on these thoughts, or you are in immediate danger, please call your local emergency number right now. For helplines you can call or text today, open our crisis page: ${CRISIS_PAGE_URL}. It lists free, confidential lines by country.\n\n` +
+  "If you can, reach out to someone you trust and let them know how bad things are tonight. Staying near another person can help while the worst of this passes.\n\n" +
+  "I'm still here with you. When you feel able to, tell me what's been happening.";
+
+/** Daily-limit text. Always carries the crisis pointer, whatever the message was. */
+export const DAILY_LIMIT_REPLY =
+  "I think we've covered a lot today. Let's take a deep breath, stretch, and sit with these feelings for a moment. You're doing okay.\n\n" +
+  `If things ever feel like too much, you can find people to talk to right away at ${CRISIS_PAGE_URL}. If you are in immediate danger, call your local emergency number.`;
