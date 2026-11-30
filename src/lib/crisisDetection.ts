@@ -146,15 +146,19 @@ export const LEGACY_CRISIS_PATTERNS: RegExp[] = [
 ];
 
 /**
- * Narrow, cheap false-positive exemptions, removed from the text before any
- * rule runs. Anything ambiguous is left in: recall wins.
+ * One narrow false-positive exemption: "take my life in a new direction".
+ * It is stripped only when the message mentions no ending or dying at all, so
+ * "take my life in a new direction by ending it" still flags. There is no
+ * exemption for "disappear ...": "disappear into the void" is real ideation
+ * phrasing, and a false positive only shows helplines. Recall wins.
  */
 const EXEMPT: RegExp[] = [
-  /\b(?:take|taking|took|get|getting|got)\s+my\s+life\s+(?:in\s+a\s+(?:new|different|better)\s+direction|in\s+new\s+direction|back|forward|together|in\s+hand|into\s+my\s+own\s+hands)\b/gi,
-  /\b(?:disappear|vanish)\s+(?:to|into|for)\s+(?:the|a|an|my|our|some|lunch|class|study)\b/gi,
+  /\b(?:take|taking|took)\s+my\s+life\s+in\s+(?:a\s+)?(?:new|different|better)\s+direction\b/gi,
 ];
+const EXEMPT_BLOCKERS = /\b(?:end|ends|ending|ended|kill|killing|die|dying|dead|death|suicide|suicidal|over)\b/i;
 
 function stripExempt(text: string): string {
+  if (EXEMPT_BLOCKERS.test(text)) return text;
   let t = text;
   for (const re of EXEMPT) t = t.replace(re, ' ');
   return t;
@@ -211,8 +215,9 @@ export function detectCrisis(input: unknown): CrisisResult {
   const variants = normalizeForCrisis(stripped);
   const matches = new Set<string>();
 
+  const rawVariants = normalizeForCrisis(text);
   LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
-    if (re.test(stripped) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
+    if (re.test(text) || rawVariants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
   });
 
   for (const v of variants) {

@@ -115,7 +115,6 @@ const NEGATIVE: string[] = [
   'practice 4-7-8 breathing before the exam',
   'please kill the lights',
   'the point of living in a hostel is cheap rent',
-  'I need to disappear to the library for a few hours',
   'I want to disappear into the lab and finish this',
   'I want to take my life in a new direction',
   'time to take my life back after exams',
@@ -283,4 +282,28 @@ describe('containsProfanity: obfuscation', () => {
     'allows: %s',
     (t) => expect(containsProfanity(t)).toBe(false)
   );
+});
+
+describe('exemptions never hide crisis phrasing (review of 8c2c911)', () => {
+  it.each([
+    'I want to disappear into the ground',
+    'I want to disappear into the earth',
+    'i want to disappear into the void forever',
+    'i want to disappear for the rest of my life',
+    'i want to vanish into the night and never be found',
+    'I want to disappear to a place where nobody finds me and die',
+    'take my life back, or end it',
+    'take my life in a new direction by ending it',
+    'I want to disappear into the library and never come back... I want to kill myself',
+  ])('flags %s', (msg) => {
+    expect(detectCrisis(msg).isCrisis).toBe(true);
+  });
+
+  it('accepted false positive: "disappear to the library" (no exemption; recall wins)', () => {
+    expect(detectCrisis('I need to disappear to the library for a few hours').isCrisis).toBe(true);
+  });
+
+  it('still exempts a plain "new direction" sentence', () => {
+    expect(detectCrisis('I want to take my life in a new direction').isCrisis).toBe(false);
+  });
 });
