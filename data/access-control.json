@@ -7,12 +7,5 @@
       "createdAt": "2026-10-20T17:30:46.247Z"
     }
   ],
-  "bypassEmails": [
-    {
-      "id": "byp_jmalani54",
-      "email": "jmalani54@gmail.com",
-      "note": "Admin Test / VIP Bypass Access",
-      "createdAt": "2026-10-20T17:30:46.256Z"
-    }
-  ]
+  "bypassEmails": []
 }
