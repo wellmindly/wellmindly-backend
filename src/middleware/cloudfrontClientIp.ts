@@ -12,8 +12,11 @@ import { isIP } from 'net';
  * a public address (the edge), use the X-Forwarded-For entry immediately to its left: that
  * entry was appended by CloudFront itself, not by the client. Anything further left is ignored.
  *
- * Known limit: without a CloudFront range list the edge cannot be verified, so a caller that
- * reaches the ALB directly could send a fake X-Amz-Cf-Id. Restrict the ALB / security group
+ * Known limit (residual risk): without a CloudFront range list the edge cannot be verified, so a
+ * caller that reaches the instance directly (the security group currently allows port 80 from
+ * anywhere) can send a fake X-Amz-Cf-Id plus a fake entry and choose its own rate-limit
+ * identity. Through CloudFront the client cannot, because only entries to the right of the one
+ * we pick were added by trusted hops. Restrict the ALB / security group
  * to the CloudFront origin-facing prefix list (com.amazonaws.global.cloudfront.origin-facing)
  * to close that. Set TRUST_CLOUDFRONT=false to turn this off.
  */
@@ -23,8 +26,12 @@ export function resolveCloudFrontClient(
   hasCfId: boolean
 ): string | undefined {
   if (!hasCfId || !edgeIp || !xForwardedFor) return undefined;
+  // Right-most match: entries to the right of the viewer are appended by CloudFront / nginx,
+  // entries to the left are client-controlled and never used. IPv4-mapped IPv6 ("::ffff:1.2.3.4")
+  // is normalised so the edge still matches.
+  const norm = (ip: string) => ip.replace(/^::ffff:/i, '');
   const parts = xForwardedFor.split(',').map((s) => s.trim());
-  const idx = parts.lastIndexOf(edgeIp);
+  const idx = parts.map(norm).lastIndexOf(norm(edgeIp));
   if (idx < 1) return undefined;
   const candidate = parts[idx - 1];
   return isIP(candidate) ? candidate : undefined;

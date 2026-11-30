@@ -47,6 +47,32 @@ describe('counselor asset route hardening', () => {
     expect(await rawGet('/api/v1/counselors/assets/avatars/%2e%2e')).toBe(404);
   });
 
+  it('regression: literal ".." with uploads/avatars present returns 4xx and the server keeps serving', async () => {
+    // The crash needs the directory to exist (createReadStream on a directory -> EISDIR).
+    const uploads = path.join(process.cwd(), 'uploads');
+    const dir = path.join(uploads, 'avatars');
+    const createdUploads = !fs.existsSync(uploads);
+    const createdDir = !fs.existsSync(dir);
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      for (const p of [
+        '/api/v1/counselors/assets/avatars/..',
+        '/api/v1/counselors/assets/avatars/%2e%2e',
+        '/api/v1/counselors/assets/avatars/%252e%252e',
+        '/api/v1/counselors/assets/..',
+      ]) {
+        const status = await rawGet(p);
+        expect(status).toBeGreaterThanOrEqual(400);
+        expect(status).toBeLessThan(500);
+      }
+      // The process is still alive and answering.
+      expect(await rawGet('/health')).toBe(200);
+    } finally {
+      if (createdDir) fs.rmSync(dir, { recursive: true, force: true });
+      if (createdUploads) fs.rmSync(uploads, { recursive: true, force: true });
+    }
+  });
+
   it('returns 404 for a "." filename', async () => {
     expect(await rawGet('/api/v1/counselors/assets/avatars/%2e')).toBe(404);
   });
@@ -152,6 +178,11 @@ describe('trust proxy', () => {
 
     it('ignores spoofed entries to the left of the viewer', async () => {
       expect((await ipFor('6.6.6.6, 203.0.113.9, 130.176.1.1, 10.0.1.5', cf)).ip).toBe('203.0.113.9');
+    });
+
+    it('picks the right-most edge match even if the client forges the edge address', () => {
+      expect(resolveCloudFrontClient('130.176.1.1', '130.176.1.1, 9.9.9.9, 203.0.113.9, 130.176.1.1', true)).toBe('203.0.113.9');
+      expect(resolveCloudFrontClient('::ffff:130.176.1.1', '6.6.6.6, 203.0.113.9, 130.176.1.1', true)).toBe('203.0.113.9');
     });
 
     it('two viewers behind the same edge get different IPs', async () => {
