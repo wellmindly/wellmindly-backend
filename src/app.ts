@@ -127,6 +127,7 @@ app.use('/api/auth/forgot-password', strictAuthLimiter);
 app.use('/api/auth/reset-password', strictAuthLimiter);
 app.use('/api/auth/send-otp', strictAuthLimiter);
 app.use('/api/auth/google/callback', strictAuthLimiter);
+app.use('/api/auth/apple/callback', strictAuthLimiter);
 app.use('/api/auth/delete-account', strictAuthLimiter);
 app.use('/api/v1/counselors/login', strictAuthLimiter);
 app.use('/api/v1/counselors/forgot-password', strictAuthLimiter);

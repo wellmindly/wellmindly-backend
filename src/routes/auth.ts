@@ -8,6 +8,7 @@ import { sendEmail, getOtpTemplate, getAccountDeletedTemplate } from '../utils/m
 import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
+import { OtpStore, generateOtpCode } from '../lib/otpStore';
 
 const router = Router();
 const googleClient = new OAuth2Client(env.GOOGLE_CLIENT_ID);
@@ -269,49 +270,9 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
   }
 });
 
-interface OtpEntry {
-  code: string;
-  expiresAt: number;
-  // Wrong guesses against this code so far. A 6-digit code is only safe if the
-  // number of guesses is bounded per code, not just per IP: the reset and
-  // delete endpoints otherwise let a distributed attacker walk the whole code
-  // space inside the expiry window and take over (or erase) any account.
-  attempts?: number;
-}
+type OtpCheck = import('../lib/otpStore').OtpCheck;
 
-const MAX_OTP_ATTEMPTS = 5;
-
-function generateOtpCode(): string {
-  return crypto.randomInt(100000, 1000000).toString();
-}
-
-type OtpCheck = 'OK' | 'MISSING' | 'EXPIRED' | 'MISMATCH' | 'LOCKED';
-
-/**
- * Checks a submitted code against the stored one. Expired codes and codes that
- * have had MAX_OTP_ATTEMPTS wrong guesses are deleted, so the caller has to
- * request a fresh code. Does not delete on success; the caller does that once
- * the protected action has actually happened.
- */
-function checkOtp(store: Map<string, OtpEntry>, key: string, submitted: unknown): OtpCheck {
-  const entry = store.get(key);
-  if (!entry) return 'MISSING';
-  if (Date.now() > entry.expiresAt) {
-    store.delete(key);
-    return 'EXPIRED';
-  }
-  const candidate = typeof submitted === 'string' ? submitted.trim() : String(submitted ?? '');
-  const a = Buffer.from(candidate);
-  const b = Buffer.from(entry.code);
-  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return 'OK';
-
-  entry.attempts = (entry.attempts ?? 0) + 1;
-  if (entry.attempts >= MAX_OTP_ATTEMPTS) {
-    store.delete(key);
-    return 'LOCKED';
-  }
-  return 'MISMATCH';
-}
+const OTP_SEND_LIMITED = 'Too many verification codes requested. Please wait a while before trying again.';
 
 const OTP_ERRORS: Record<Exclude<OtpCheck, 'OK'>, string> = {
   MISSING: 'Please request a verification code first',
@@ -320,7 +281,7 @@ const OTP_ERRORS: Record<Exclude<OtpCheck, 'OK'>, string> = {
   LOCKED: 'Too many incorrect attempts. Please request a new verification code.',
 };
 
-const otpStore = new Map<string, OtpEntry>();
+const otpStore = new OtpStore();
 
 /**
  * POST /api/auth/send-otp
@@ -337,6 +298,13 @@ router.post('/send-otp', async (req: Request, res: Response) => {
 
   const emailLower = email.toLowerCase().trim();
 
+  // Throttle per email before any account lookup so the answer is identical
+  // whether or not the address is registered.
+  if (otpStore.reserveSend(emailLower) !== 'OK') {
+    res.status(429).json({ error: OTP_SEND_LIMITED });
+    return;
+  }
+
   // 1. Check if email is already registered
   const existingUser = await prisma.user.findUnique({
     where: { email: emailLower },
@@ -348,9 +316,8 @@ router.post('/send-otp', async (req: Request, res: Response) => {
   }
 
   const code = generateOtpCode();
-  const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes expiration
 
-  otpStore.set(emailLower, { code, expiresAt });
+  otpStore.set(emailLower, code, 5 * 60 * 1000);
 
   try {
     const delivered = await sendEmail({
@@ -393,6 +360,13 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
   // as long as a real send so the response time does not give it away either.
   const genericMessage = 'If an account exists for that email, a password reset code has been sent.';
 
+  // Per-email send throttle, applied before the lookup and to unknown
+  // addresses too, so a 429 says nothing about whether an account exists.
+  if (otpStore.reserveSend(emailLower) !== 'OK') {
+    res.status(429).json({ error: OTP_SEND_LIMITED });
+    return;
+  }
+
   try {
     const user = await prisma.user.findUnique({
       where: { email: emailLower },
@@ -405,9 +379,8 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
     }
 
     const code = generateOtpCode();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes expiration
-
-    otpStore.set(emailLower, { code, expiresAt });
+  
+    otpStore.set(emailLower, code, 5 * 60 * 1000);
 
     const delivered = await sendEmail({
       to: emailLower,
@@ -448,7 +421,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     return;
   }
 
-  const otpResult = checkOtp(otpStore, emailLower, otp);
+  const otpResult = otpStore.check(emailLower, otp);
   if (otpResult !== 'OK') {
     res.status(400).json({ error: OTP_ERRORS[otpResult] });
     return;
@@ -593,7 +566,7 @@ router.post('/register', async (req: Request, res: Response) => {
   }
 
   // Validate OTP
-  const otpResult = checkOtp(otpStore, emailLower, otp);
+  const otpResult = otpStore.check(emailLower, otp);
   if (otpResult !== 'OK') {
     res.status(400).json({ error: OTP_ERRORS[otpResult] });
     return;
@@ -759,7 +732,7 @@ router.post('/waitlist', async (req: Request, res: Response) => {
   }
 });
 
-const deleteOtpStore = new Map<string, OtpEntry>();
+const deleteOtpStore = new OtpStore();
 
 async function deleteUserAndAssociatedData(userId: string) {
   // 1. Delete student counselor sessions
@@ -794,6 +767,10 @@ router.post('/delete-account/send-otp', async (req: Request, res: Response) => {
     }
 
     const emailLower = email.toLowerCase().trim();
+    if (deleteOtpStore.reserveSend(emailLower) !== 'OK') {
+      res.status(429).json({ error: OTP_SEND_LIMITED });
+      return;
+    }
     const user = await prisma.user.findUnique({
       where: { email: emailLower },
     });
@@ -808,9 +785,8 @@ router.post('/delete-account/send-otp', async (req: Request, res: Response) => {
     }
 
     const code = generateOtpCode();
-    const expiresAt = Date.now() + 15 * 60 * 1000; // 15 mins
 
-    deleteOtpStore.set(emailLower, { code, expiresAt });
+    deleteOtpStore.set(emailLower, code, 15 * 60 * 1000);
 
     const delivered = await sendEmail({
       to: emailLower,
@@ -847,7 +823,7 @@ router.post('/delete-account/confirm', async (req: Request, res: Response) => {
     }
 
     const emailLower = email.toLowerCase().trim();
-    const otpResult = checkOtp(deleteOtpStore, emailLower, otp);
+    const otpResult = deleteOtpStore.check(emailLower, otp);
     if (otpResult !== 'OK') {
       res.status(400).json({
         error: otpResult === 'EXPIRED'

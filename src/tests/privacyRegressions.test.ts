@@ -113,7 +113,8 @@ describe('Auth and upload hardening', () => {
 
     for (let i = 0; i < 4; i++) expect((await attempt('000000')).body.error).toBe('Incorrect verification code');
     expect((await attempt('000000')).body.error).toMatch(/Too many incorrect attempts/);
-    expect((await attempt('000000')).body.error).toBe('Please request a verification code first');
+    // The email stays locked (15 min) rather than reverting to "no code", so a new code cannot reset the counter.
+    expect((await attempt('000000')).body.error).toMatch(/Too many incorrect attempts/);
   });
 
   it('never BCCs a sign-up code, and reports a failed send instead of claiming success', async () => {
