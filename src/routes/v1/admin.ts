@@ -1,14 +1,11 @@
-import { Router, Request, Response } from 'express';
-import crypto from 'crypto';
+import { Router, Response } from 'express';
 import prisma from '../../lib/prisma';
 import { authenticateJWT, requireRoles, AuthenticatedRequest } from '../../middleware/rbac';
-import { verifyToken } from '../../lib/jwt';
 import { sendSuccess, sendError } from '../../utils/response';
 import { sendEmail } from '../../utils/mailer';
 import { queueEmail } from '../../utils/emailQueue';
 import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
-import { env } from '../../config/env';
 import { normalizeAvatarUrl } from './counselors';
 import {
   closeInvitationFor,
@@ -20,169 +17,6 @@ import {
 } from '../../services/counselorPipeline';
 
 const router = Router();
-
-/**
- * POST /api/v1/admin/maintenance/wipe-prod-data
- * Archives and wipes dummy/test data (students, counselors, sessions, check-ins, talk rooms/notes)
- * while safely preserving admin accounts, universities, quizzes, and hotlines.
- * Accessible with x-maintenance-key header OR authenticated admin JWT.
- */
-router.post('/maintenance/wipe-prod-data', async (req: Request, res: Response) => {
-  try {
-    const maintenanceKey = req.headers['x-maintenance-key'];
-    const expectedKey = env.MAINTENANCE_KEY;
-    let isAuthorized = false;
-    let actorId: string | null = null;
-
-    const keyMatches =
-      typeof maintenanceKey === 'string' &&
-      !!expectedKey &&
-      expectedKey.length >= 32 &&
-      maintenanceKey.length === expectedKey.length &&
-      crypto.timingSafeEqual(Buffer.from(maintenanceKey), Buffer.from(expectedKey));
-
-    if (keyMatches) {
-      isAuthorized = true;
-      actorId = 'MAINTENANCE_KEY';
-    } else {
-      const authHeader = req.headers.authorization;
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        try {
-          const payload = verifyToken(authHeader.split(' ')[1]);
-          if (['ADMIN', 'SUPER_ADMIN'].includes(payload.role)) {
-            isAuthorized = true;
-            actorId = payload.sub;
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (!isAuthorized) {
-      sendError(res, 'UNAUTHORIZED', 'Missing or invalid maintenance key (x-maintenance-key header) or admin Bearer token', 401);
-      return;
-    }
-
-    const { confirm } = req.body as { confirm?: string };
-
-    if (confirm !== 'CONFIRM_WIPE_PROD_DATA') {
-      sendError(
-        res,
-        'CONFIRMATION_REQUIRED',
-        'Confirmation keyword mismatch. Please pass { "confirm": "CONFIRM_WIPE_PROD_DATA" } in the request body to execute the wipe.',
-        400
-      );
-      return;
-    }
-
-    // 1. Ensure archival table exists
-    await prisma.$executeRawUnsafe(`
-      CREATE TABLE IF NOT EXISTS "_archive_prelaunch_backup" (
-        id SERIAL PRIMARY KEY,
-        category TEXT NOT NULL,
-        data JSONB NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-
-    // 2. Snapshot dummy users and counselor profiles into archive
-    await prisma.$executeRawUnsafe(`
-      INSERT INTO "_archive_prelaunch_backup" (category, data)
-      SELECT 'PRELAUNCH_SNAPSHOT', json_build_object(
-        'timestamp', NOW(),
-        'users', (SELECT json_agg(row_to_json(u)) FROM (SELECT id, email, "firstName", "lastName", role, "createdAt" FROM "User" WHERE role IN ('STUDENT', 'COUNSELOR')) u)
-      );
-    `);
-
-    // 3. Sequentially wipe test data respecting foreign keys using IF EXISTS guards
-    await prisma.$executeRawUnsafe(`
-      DO $$
-      BEGIN
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'StudentFeedback') THEN
-          DELETE FROM "StudentFeedback";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorFeedback') THEN
-          DELETE FROM "CounselorFeedback";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'SessionNote') THEN
-          DELETE FROM "SessionNote";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorSession') THEN
-          DELETE FROM "CounselorSession";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorAvailabilityException') THEN
-          DELETE FROM "CounselorAvailabilityException";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorAvailability') THEN
-          DELETE FROM "CounselorAvailability";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorInvitation') THEN
-          DELETE FROM "CounselorInvitation";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorOnboarding') THEN
-          DELETE FROM "CounselorOnboarding";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'CounselorProfile') THEN
-          DELETE FROM "CounselorProfile";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'TalkReaction') THEN
-          DELETE FROM "TalkReaction";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'TalkReport') THEN
-          DELETE FROM "TalkReport";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'TalkReply') THEN
-          DELETE FROM "TalkReply";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'TalkNote') THEN
-          DELETE FROM "TalkNote";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'TalkRoom') THEN
-          DELETE FROM "TalkRoom";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'ChatMessage') THEN
-          DELETE FROM "ChatMessage";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'DailyCheckin') THEN
-          DELETE FROM "DailyCheckin";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'QuizFeedback') THEN
-          DELETE FROM "QuizFeedback";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'QuizResult') THEN
-          DELETE FROM "QuizResult";
-        END IF;
-        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'Notification') THEN
-          DELETE FROM "Notification";
-        END IF;
-        DELETE FROM "User" WHERE role IN ('STUDENT', 'COUNSELOR');
-      END $$;
-    `);
-
-    const preservedAdmins = await prisma.user.count({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] } } }).catch(() => 0);
-    const preservedUniversities = await prisma.university.count().catch(() => 0);
-    const preservedQuizzes = await prisma.quiz.count().catch(() => 0);
-    const remainingTestUsers = await prisma.user.count({ where: { role: { in: ['STUDENT', 'COUNSELOR'] } } }).catch(() => 0);
-
-    sendSuccess(res, {
-      message: 'Production dummy data wiped and archived successfully',
-      summary: {
-        remainingTestUsers,
-        preservedAdmins,
-        preservedUniversities,
-        preservedQuizzes,
-      },
-    });
-  } catch (error: any) {
-    console.error('❌ Failed to wipe prod data:', error);
-    res.status(500).json({
-      success: false,
-      error: {
-        code: 'WIPE_EXECUTION_ERROR',
-        message: error?.message || String(error),
-      },
-    });
-  }
-});
 
 // Protect all other admin routes with JWT and ADMIN/SUPER_ADMIN roles
 router.use(authenticateJWT, requireRoles(['ADMIN', 'SUPER_ADMIN']));

@@ -73,11 +73,6 @@ const envSchema = z.object({
     .url()
     .optional()
     .default('https://admin.wellmindly.com'),
-  // No default: when unset, the maintenance-key path is disabled and only an
-  // admin JWT can call maintenance endpoints. Must be a long random secret.
-  // (Keys shorter than 32 chars are ignored by the route, not rejected here, so
-  // a weak value can never stop the server from booting.)
-  MAINTENANCE_KEY: z.string().optional(),
   // Waitlist & newsletter subscription protection configuration
   WAITLIST_RATE_LIMIT_WINDOW_MS: z.coerce.number().default(15 * 60 * 1000), // 15 mins
   WAITLIST_RATE_LIMIT_IP_MAX: z.coerce.number().default(50), // campus NAT friendly
