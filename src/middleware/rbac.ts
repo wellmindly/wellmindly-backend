@@ -2,12 +2,13 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyToken, JwtPayload } from '../lib/jwt';
 import { sendError } from '../utils/response';
 import { Role } from '../generated/prisma/client';
+import { isTokenStillValid } from '../lib/authState';
 
 export interface AuthenticatedRequest extends Request {
   user?: JwtPayload;
 }
 
-export function authenticateJWT(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+export async function authenticateJWT(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     sendError(res, 'UNAUTHORIZED', 'Missing or invalid authorization token header', 401);
@@ -17,12 +18,21 @@ export function authenticateJWT(req: AuthenticatedRequest, res: Response, next: 
   const token = authHeader.split(' ')[1];
   try {
     const payload = verifyToken(token);
+    try {
+      if (!(await isTokenStillValid(payload))) {
+        sendError(res, 'INVALID_TOKEN', 'Account is no longer active', 401);
+        return;
+      }
+    } catch (dbErr) {
+      sendError(res, 'SERVICE_UNAVAILABLE', 'Unable to verify session, please retry', 503);
+      return;
+    }
     req.user = payload;
-    next();
   } catch (err: any) {
     sendError(res, 'INVALID_TOKEN', 'Token verification failed or token expired', 401);
     return;
   }
+  next();
 }
 
 export function requireRoles(allowedRoles: Role[]) {

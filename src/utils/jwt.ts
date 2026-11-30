@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken, signToken, JwtPayload } from '../lib/jwt';
+import { isTokenStillValid } from '../lib/authState';
 
 // Re-export shared primitives so callers only need to import from one place
 export { signToken, verifyToken, JwtPayload };
@@ -15,11 +16,11 @@ export { signToken, verifyToken, JwtPayload };
  *   import { authenticateJWT } from '../utils/jwt';
  *   router.get('/protected', authenticateJWT, handler);
  */
-export function authenticateJWT(
+export async function authenticateJWT(
   req: Request,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -31,6 +32,15 @@ export function authenticateJWT(
 
   try {
     const payload = verifyToken(token);
+    try {
+      if (!(await isTokenStillValid(payload))) {
+        res.status(401).json({ error: 'Account is no longer active' });
+        return;
+      }
+    } catch {
+      res.status(503).json({ error: 'Unable to verify session, please retry' });
+      return;
+    }
     req.user = payload;
     next();
   } catch (err: unknown) {
