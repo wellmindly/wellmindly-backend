@@ -163,7 +163,7 @@
     "name": "Crisis Text Line",
     "description": "The Crisis Text Line (crisistextline.org) is the only 24/7, nationwide crisis-intervention text-message hotline.",
     "phone": "Online Support",
-    "website": "http://crisistextline.org/",
+    "website": "https://crisistextline.org/",
     "category": "Crisis & Suicide Support",
     "country": "United States"
   },
@@ -177,9 +177,9 @@
   },
   {
     "name": "The Trevor Project",
-    "description": "The Trevor Project (http://www.thetrevorproject.org/) is a nationwide organization that provides a 24-hour phone hotline, as well as 24-hour webchat and text options, for lesbian, gay, bisexual, transgender and questioning youth.",
+    "description": "The Trevor Project (https://www.thetrevorproject.org/) is a nationwide organization that provides a 24-hour phone hotline, as well as 24-hour webchat and text options, for lesbian, gay, bisexual, transgender and questioning youth.",
     "phone": "Online Support",
-    "website": "http://www.thetrevorproject.org/",
+    "website": "https://www.thetrevorproject.org/",
     "category": "LGBTQ+ Support",
     "country": "United States"
   },
@@ -201,25 +201,17 @@
   },
   {
     "name": "Trans Lifeline",
-    "description": "The Trans Lifeline (https://www.translifeline.org/) is a nonprofit organization that is created by and for the transgender community, providing crisis intervention hotlines, staffed by transgender individuals, available in the United States and Canada.",
-    "phone": "Online Support",
+    "description": "The Trans Lifeline (https://www.translifeline.org/) is a nonprofit organization that is created by and for the transgender community, providing crisis intervention hotlines, staffed by transgender individuals, available in the United States and Canada. The hotline can be reached at 1-877-565-8860.",
+    "phone": "1-877-565-8860",
     "website": "https://www.translifeline.org/",
     "category": "LGBTQ+ Support",
     "country": "United States"
   },
   {
-    "name": "Trans Lifeline (1-877-565-8860)",
-    "description": "The Trans Lifeline can be reached at 1-877-565-8860.",
-    "phone": "1-877-565-8860",
-    "website": "",
-    "category": "LGBTQ+ Support",
-    "country": "United States"
-  },
-  {
     "name": "Kaan Pete Roi",
-    "description": "Kaan Pete Roi (http://shuni.org/) is an emotional support helpline in Bangladesh whose mission is to alleviate feelings of despair, isolation, distress, and suicidal feelings among members of the community, through confidential listening. The helpline is intended for suicide prevention and the promotion of mental health.",
+    "description": "Kaan Pete Roi (https://shuni.org/) is an emotional support helpline in Bangladesh whose mission is to alleviate feelings of despair, isolation, distress, and suicidal feelings among members of the community, through confidential listening. The helpline is intended for suicide prevention and the promotion of mental health.",
     "phone": "Online Support",
-    "website": "http://shuni.org/",
+    "website": "https://shuni.org/",
     "category": "Mental Health",
     "country": "Bangladesh"
   },
@@ -329,9 +321,9 @@
   },
   {
     "name": "Centro de Valorização da Vida",
-    "description": "Centro de Valorização da Vida (http://www.cvv.org.br/) is an emotional and suicidal prevention support NGO founded in 1962 in São Paulo, Brazil, and recognized as Federal Public Utility in 1973. It offers voluntary and free support, with all communications being confidential. Contacts can be made through the phone number 141 (available 24/7), personally (in one of the 72 centres around the country), chat (via their website), VoIP (via Skype) and e-mail.",
+    "description": "Centro de Valorização da Vida (https://www.cvv.org.br/) is an emotional and suicidal prevention support NGO founded in 1962 in São Paulo, Brazil, and recognized as Federal Public Utility in 1973. It offers voluntary and free support, with all communications being confidential. Contacts can be made through the phone number 141 (available 24/7), personally (in one of the 72 centres around the country), chat (via their website), VoIP (via Skype) and e-mail.",
     "phone": "141",
-    "website": "http://www.cvv.org.br/",
+    "website": "https://www.cvv.org.br/",
     "category": "Crisis & Suicide Support",
     "country": "Brazil"
   },
@@ -369,9 +361,9 @@
   },
   {
     "name": "Trans Lifeline",
-    "description": "Trans Lifeline (http://www.translifeline.org/) is a toll-free crisis hotline available in the United States and in Canada for transgender people staffed by transgender people. It can be reached at 1-877-330-6366.",
+    "description": "Trans Lifeline (https://www.translifeline.org/) is a toll-free crisis hotline available in the United States and in Canada for transgender people staffed by transgender people. It can be reached at 1-877-330-6366.",
     "phone": "1-877-330-6366",
-    "website": "http://www.translifeline.org/",
+    "website": "https://www.translifeline.org/",
     "category": "LGBTQ+ Support",
     "country": "Canada"
   },
@@ -475,15 +467,15 @@
     "name": "Plavi Telefon",
     "description": "Plavi Telefon (www.plavi-telefon.hr) can be called at 48 33 888 and aim to provide support for issues such as depression, alcoholism, drug abuse and suicide that traditional centers might not accomplish.",
     "phone": "4833888",
-    "website": "http://www.plavi-telefon.hr",
+    "website": "https://www.plavi-telefon.hr",
     "category": "Domestic Violence",
     "country": "Croatia"
   },
   {
     "name": "Cyprus Samaritans",
-    "description": "Cyprus Samaritans (http://www.cyprussamaritans.org) is available every day from 4pm to 12am and is confidential. They can be reached at 8000 7773.",
+    "description": "Cyprus Samaritans (https://www.cyprussamaritans.org) is available every day from 4pm to 12am and is confidential. They can be reached at 8000 7773.",
     "phone": "80007773",
-    "website": "http://www.cyprussamaritans.org/",
+    "website": "https://www.cyprussamaritans.org/",
     "category": "Crisis & Suicide Support",
     "country": "Cyprus"
   },
@@ -513,9 +505,9 @@
   },
   {
     "name": "Eluliin",
-    "description": "Eluliin (http://www.eluliin.ee/) provides emotional support for those suffering from depression and relationship issues. They are available from 7pm to 7am; The number is 655 8088 if you wish to call in Estonian, 655 5688 in Russian.",
+    "description": "Eluliin (https://www.eluliin.ee/) provides emotional support for those suffering from depression and relationship issues. They are available from 7pm to 7am; The number is 655 8088 if you wish to call in Estonian, 655 5688 in Russian.",
     "phone": "6558088",
-    "website": "http://www.eluliin.ee/",
+    "website": "https://www.eluliin.ee/",
     "category": "Mental Health",
     "country": "Estonia"
   },
@@ -539,7 +531,7 @@
     "name": "Fil santé jeunes",
     "description": "Fil santé jeunes : 0800 235 236 : anonymous and toll-free number for young people.",
     "phone": "0800235236",
-    "website": "http://www.filsantejeunes.com/",
+    "website": "https://www.filsantejeunes.com/",
     "category": "Crisis & Suicide Support",
     "country": "France"
   },
@@ -577,9 +569,9 @@
   },
   {
     "name": "Telefonseelsorge",
-    "description": "Telefonseelsorge (http://www.telefonseelsorge.de/) (24/7, no cost): 0800 111 0 111, or 0800 111 0 222, or 116 123, or by online chat at https://online.telefonseelsorge.de/",
+    "description": "Telefonseelsorge (https://www.telefonseelsorge.de/) (24/7, no cost): 0800 111 0 111, or 0800 111 0 222, or 116 123, or by online chat at https://online.telefonseelsorge.de/",
     "phone": "08001110111",
-    "website": "http://www.telefonseelsorge.de/",
+    "website": "https://www.telefonseelsorge.de/",
     "category": "Crisis & Suicide Support",
     "country": "Germany"
   },
@@ -624,7 +616,7 @@
     "country": "Guyana"
   },
   {
-    "name": "LESZ (https://sos116-123.hu/)",
+    "name": "LESZ",
     "description": "LESZ (https://sos116-123.hu/): Call 116-123 or 06 80 810-600 24/7, E-mail: sos116123@gmail.com - Anonym helpline providing emotional support for those who are stressed, distressed, depressed, or suicidal. The association works together with 22 services to provide the necessary help.",
     "phone": "116123",
     "website": "https://sos116-123.hu/",
@@ -632,7 +624,7 @@
     "country": "Hungary"
   },
   {
-    "name": "Blue Line (https://kek-vonal.hu/)",
+    "name": "Blue Line",
     "description": "Blue Line (https://kek-vonal.hu/): Call 116-111 24/7 - Anonym child crisis helpline providing emotional support for young people who are in need of someone to listen to them, provide comfort, give suggestions or if they're just simply curious about topics regarding their surrounding. Chat and E-mail available on the website, but registration is needed. Adults concerned about the mental or physical safety of children can call 116-000",
     "phone": "116111",
     "website": "https://kek-vonal.hu/",
@@ -681,9 +673,9 @@
   },
   {
     "name": "AASRA",
-    "description": "AASRA (http://www.aasra.info/): +91-22-27546669 is a 24-hours a day, 7 days a week nationwide voluntary, professional and confidential services.",
+    "description": "AASRA (https://www.aasra.info/): +91-22-27546669 is a 24-hours a day, 7 days a week nationwide voluntary, professional and confidential services.",
     "phone": "+912227546669",
-    "website": "http://www.aasra.info/",
+    "website": "https://www.aasra.info/",
     "category": "Crisis & Suicide Support",
     "country": "India"
   },
@@ -737,9 +729,9 @@
   },
   {
     "name": "Samaritans",
-    "description": "Samaritans (http://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout Ireland.",
+    "description": "Samaritans (https://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout Ireland.",
     "phone": "Online Support",
-    "website": "http://www.samaritans.org/",
+    "website": "https://www.samaritans.org/",
     "category": "Crisis & Suicide Support",
     "country": "Ireland"
   },
@@ -760,7 +752,7 @@
     "country": "Ireland"
   },
   {
-    "name": "Eran.org.il Suicide line",
+    "name": "ERAN Suicide Line",
     "description": "Eran.org.il Suicide line (https://www.eran.org.il/) operates 24/7 including holidays and can be reached from all regions of Israel by calling 1201 or 972-9 8891333 from abroad. SMS service is given as well during Sunday - Friday between 14:00-18:00 at 076-88444-00.",
     "phone": "1201",
     "website": "https://www.eran.org.il/",
@@ -793,17 +785,17 @@
   },
   {
     "name": "TELL",
-    "description": "TELL (http://telljp.com/lifeline/) provides a free, confidential English-language Lifeline service, plus clinical mental health services, for the international community in Japan.",
+    "description": "TELL (https://telljp.com/lifeline/) provides a free, confidential English-language Lifeline service, plus clinical mental health services, for the international community in Japan.",
     "phone": "Online Support",
-    "website": "http://telljp.com/lifeline/",
+    "website": "https://telljp.com/lifeline/",
     "category": "Mental Health",
     "country": "Japan"
   },
   {
     "name": "Befrienders Worldwide Osaka Suicide",
-    "description": "Befrienders Worldwide Osaka Suicide Prevent Center (http://www.spc-osaka.org)",
+    "description": "Befrienders Worldwide Osaka Suicide Prevent Center (https://www.spc-osaka.org)",
     "phone": "Online Support",
-    "website": "http://www.spc-osaka.org/",
+    "website": "https://www.spc-osaka.org/",
     "category": "Crisis & Suicide Support",
     "country": "Japan"
   },
@@ -889,9 +881,9 @@
   },
   {
     "name": "Skalbes.lv",
-    "description": "Skalbes.lv (http://www.skalbes.lv/) is available at +371 67222922 or +371 27722292, 24 hours a day on all weekdays.",
+    "description": "Skalbes.lv (https://www.skalbes.lv/) is available at +371 67222922 or +371 27722292, 24 hours a day on all weekdays.",
     "phone": "+37167222922",
-    "website": "http://www.skalbes.lv/",
+    "website": "https://www.skalbes.lv/",
     "category": "Crisis & Suicide Support",
     "country": "Latvia"
   },
@@ -953,17 +945,9 @@
   },
   {
     "name": "Befrienders",
-    "description": "Befrienders (http://www.befrienders.org.my) offers a 24/7, confidential hotline.",
-    "phone": "Online Support",
-    "website": "http://www.befrienders.org.my",
-    "category": "Crisis & Suicide Support",
-    "country": "Malaysia"
-  },
-  {
-    "name": "Befrienders",
-    "description": "Befrienders hotline can be reached at 03-79568144 or 03-79568145.",
+    "description": "Befrienders (https://www.befrienders.org.my) offers a 24/7, confidential hotline, which can be reached at 03-79568144 or 03-79568145.",
     "phone": "03-79568144",
-    "website": "",
+    "website": "https://www.befrienders.org.my",
     "category": "Crisis & Suicide Support",
     "country": "Malaysia"
   },
@@ -985,9 +969,9 @@
   },
   {
     "name": "SAPTEL",
-    "description": "SAPTEL (http://www.saptel.org.mx/index.html) is an independent care provider subsidized by the Mexican red cross. It can be reached at (55) 5259-8121. SAPTEL has been active since 2000. It is totally free and they are available 24 hours a day, 365 days a year. Provides crisis dialogue or treatment for anything related to mental health crisis.",
+    "description": "SAPTEL (https://www.saptel.org.mx/index.html) is an independent care provider subsidized by the Mexican red cross. It can be reached at (55) 5259-8121. SAPTEL has been active since 2000. It is totally free and they are available 24 hours a day, 365 days a year. Provides crisis dialogue or treatment for anything related to mental health crisis.",
     "phone": "5552598121",
-    "website": "http://www.saptel.org.mx/index.html",
+    "website": "https://www.saptel.org.mx/index.html",
     "category": "Mental Health",
     "country": "Mexico"
   },
@@ -1065,9 +1049,9 @@
   },
   {
     "name": "The Natasha Goulbourn Foundation",
-    "description": "The Natasha Goulbourn Foundation (http://www.ngf-hope.org/contact-us/) provides 24/7 assistance to those who call 8804-HOPE (4673) (02) 8804-HOPE (4673) or 558 HOPE (4673) 0917 558 HOPE (4673)",
+    "description": "The Natasha Goulbourn Foundation (https://www.ngf-hope.org/contact-us/) provides 24/7 assistance to those who call 8804-HOPE (4673) (02) 8804-HOPE (4673) or 558 HOPE (4673) 0917 558 HOPE (4673)",
     "phone": "02 8804-4673",
-    "website": "http://www.ngf-hope.org/contact-us/",
+    "website": "https://www.ngf-hope.org/contact-us/",
     "category": "Crisis & Suicide Support",
     "country": "Philippines"
   },
@@ -1089,9 +1073,9 @@
   },
   {
     "name": "Olsztynski Telefon Zaufania 'Anonimowy Przyjaciel",
-    "description": "Olsztynski Telefon Zaufania 'Anonimowy Przyjaciel (http://telefonzaufania.org/) provides 24/7 assistance as the only unit of this type in Poland. They can be reached by calling 89 19288 or 89 527 00 00.",
+    "description": "Olsztynski Telefon Zaufania 'Anonimowy Przyjaciel (https://telefonzaufania.org/) provides 24/7 assistance as the only unit of this type in Poland. They can be reached by calling 89 19288 or 89 527 00 00.",
     "phone": "8919288",
-    "website": "http://telefonzaufania.org/",
+    "website": "https://telefonzaufania.org/",
     "category": "Crisis & Suicide Support",
     "country": "Poland"
   },
@@ -1105,25 +1089,25 @@
   },
   {
     "name": "Voz de Apoio",
-    "description": "Voz de Apoio (http://www.vozdeapoio.pt) is anonymous and confidential. You can speak to them by calling 50 60 70 225 50 60 70 or through Skype, face-to-face, or writing.",
+    "description": "Voz de Apoio (https://www.vozdeapoio.pt) is anonymous and confidential. You can speak to them by calling 50 60 70 225 50 60 70 or through Skype, face-to-face, or writing.",
     "phone": "225",
-    "website": "http://www.vozdeapoio.pt/",
+    "website": "https://www.vozdeapoio.pt/",
     "category": "Crisis & Suicide Support",
     "country": "Portugal"
   },
   {
     "name": "Sos Voz Amiga",
-    "description": "Sos Voz Amiga (http://www.sosvozamiga.org) is available daily from 4pm to 12am by calling 544 545 213 544 545, 802 669 912 802 669, or 524 660 963 524 660. Free Green Line callers can call 209 899 800 209 899 from 9pm to 12am.",
+    "description": "Sos Voz Amiga (https://www.sosvozamiga.org) is available daily from 4pm to 12am by calling 544 545 213 544 545, 802 669 912 802 669, or 524 660 963 524 660. Free Green Line callers can call 209 899 800 209 899 from 9pm to 12am.",
     "phone": "213",
-    "website": "http://www.sosvozamiga.org/",
+    "website": "https://www.sosvozamiga.org/",
     "category": "Crisis & Suicide Support",
     "country": "Portugal"
   },
   {
     "name": "Sos Estudante",
-    "description": "Sos Estudante (http://sosestudante.pt) provides anonymous, confidential support every day from 8pm to 1am by calling 246 060 915 246 060, 554 545 969 554 545, 484 020 239 484 020 as well as through Skype.",
+    "description": "Sos Estudante (https://sosestudante.pt) provides anonymous, confidential support every day from 8pm to 1am by calling 246 060 915 246 060, 554 545 969 554 545, 484 020 239 484 020 as well as through Skype.",
     "phone": "915",
-    "website": "http://sosestudante.pt/",
+    "website": "https://sosestudante.pt/",
     "category": "Crisis & Suicide Support",
     "country": "Portugal"
   },
@@ -1193,9 +1177,9 @@
   },
   {
     "name": "SRCE Novi Sad 2pm-11pm",
-    "description": "SRCE Novi Sad 2pm-11pm: 21-6623-393 (+381) 21-6623-393   Toll-free: 0800-300-303   (http://www.centarsrce.org/)",
+    "description": "SRCE Novi Sad 2pm-11pm: 21-6623-393 (+381) 21-6623-393   Toll-free: 0800-300-303   (https://www.centarsrce.org/)",
     "phone": "+381 21-6623-393",
-    "website": "http://www.centarsrce.org",
+    "website": "https://www.centarsrce.org",
     "category": "Crisis & Suicide Support",
     "country": "Serbia"
   },
@@ -1251,47 +1235,47 @@
     "name": "IPčko Youth Counseling",
     "description": "IPčko.sk (www.ipcko.sk) - Suicide prevention and psychological help (mainly for youth), providing online chat counseling service from 7am to midnight. IPčko also provides email counseling 24/7 on ipcko@ipcko.sk.",
     "phone": "Online Support",
-    "website": "http://ipcko.sk/",
+    "website": "https://ipcko.sk/",
     "category": "Youth Support",
     "country": "Slovakia"
   },
   {
     "name": "Zaupni telefon Samarijan in Sopotnik",
-    "description": "Zaupni telefon Samarijan in Sopotnik (http://www.telefon-samarijan.si/) is available 24-hours a day, 7-days a week. The purpose of the organisation is to be available for a conversation to anyone suffering from distress. The confidential phone call hotline is carried out in accordance with the fundamental principles of the international organisation IFOTES. Qualified volunteers can be reached on the toll-free telephone number 123 116 123.",
+    "description": "Zaupni telefon Samarijan in Sopotnik (https://www.telefon-samarijan.si/) is available 24-hours a day, 7-days a week. The purpose of the organisation is to be available for a conversation to anyone suffering from distress. The confidential phone call hotline is carried out in accordance with the fundamental principles of the international organisation IFOTES. Qualified volunteers can be reached on the toll-free telephone number 123 116 123.",
     "phone": "116",
-    "website": "http://www.telefon-samarijan.si/",
+    "website": "https://www.telefon-samarijan.si/",
     "category": "Crisis & Suicide Support",
     "country": "Slovenia"
   },
   {
     "name": "TOM – telefon za otroke in mladostnike",
-    "description": "TOM – telefon za otroke in mladostnike (http://www.e-tom.si) is available 7-days a week from 13:00 - 20:00 and is primarily meant for children and adolescents in distress. The telephone functions within the Association of Friends of Youth of Slovenia (ZPMS). It serves the purpose of providing emotional support for children and young people who face various questions, dilemmas or distress during the process of growing up. Advisers are available to callers needing to share their problems or are seeking advice and additional information on the toll-free telephone number 111 116 111.",
+    "description": "TOM – telefon za otroke in mladostnike (https://www.e-tom.si) is available 7-days a week from 13:00 - 20:00 and is primarily meant for children and adolescents in distress. The telephone functions within the Association of Friends of Youth of Slovenia (ZPMS). It serves the purpose of providing emotional support for children and young people who face various questions, dilemmas or distress during the process of growing up. Advisers are available to callers needing to share their problems or are seeking advice and additional information on the toll-free telephone number 111 116 111.",
     "phone": "116",
-    "website": "http://www.e-tom.si/",
+    "website": "https://www.e-tom.si/",
     "category": "Youth Support",
     "country": "Slovenia"
   },
   {
     "name": "Klic v duševni stiski",
-    "description": "Klic v duševni stiski (http://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/) is available 7-days a week 19:00 - 7:00. Counsellors of the hotline are trained to work with people and especially trained to talk with people who are having suicidal thoughts. However, you can call for help regardless of the cause of your distress. They are available on the telephone number 520-99-00 (01) 520-99-00.",
+    "description": "Klic v duševni stiski (https://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/) is available 7-days a week 19:00 - 7:00. Counsellors of the hotline are trained to work with people and especially trained to talk with people who are having suicidal thoughts. However, you can call for help regardless of the cause of your distress. They are available on the telephone number 520-99-00 (01) 520-99-00.",
     "phone": "01 520-99-00",
-    "website": "http://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/",
+    "website": "https://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/",
     "category": "Crisis & Suicide Support",
     "country": "Slovenia"
   },
   {
     "name": "Ženska svetovalnica – krizni center",
-    "description": "Ženska svetovalnica – krizni center (http://www.drustvo-zenska-svetovalnica.si/o-nas) is available 24-hours a day, 7-days a week. It is a voluntary women's organisation that works in the field of psycho-social assistance and the self-help of women who are victims of violence. They offer free counseling, information on public service competencies and assistance in organizing self-help groups to women in need. They are available on the telephone number 31 233 211 +386 31 233 211.",
+    "description": "Ženska svetovalnica – krizni center (https://www.drustvo-zenska-svetovalnica.si/o-nas) is available 24-hours a day, 7-days a week. It is a voluntary women's organisation that works in the field of psycho-social assistance and the self-help of women who are victims of violence. They offer free counseling, information on public service competencies and assistance in organizing self-help groups to women in need. They are available on the telephone number 31 233 211 +386 31 233 211.",
     "phone": "+386",
-    "website": "http://www.drustvo-zenska-svetovalnica.si/o-nas",
+    "website": "https://www.drustvo-zenska-svetovalnica.si/o-nas",
     "category": "Domestic Violence",
     "country": "Slovenia"
   },
   {
-    "name": "Teléfono de la Esperanza (http://www.telefonodelaesperanza.org)",
-    "description": "Teléfono de la Esperanza (http://www.telefonodelaesperanza.org) is open 24 hours a day, 7 days a week, allowing callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 003 717 717 003 717.",
+    "name": "Teléfono de la Esperanza",
+    "description": "Teléfono de la Esperanza (https://www.telefonodelaesperanza.org) is open 24 hours a day, 7 days a week, allowing callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 003 717 717 003 717.",
     "phone": "717",
-    "website": "http://www.telefonodelaesperanza.org/",
+    "website": "https://www.telefonodelaesperanza.org/",
     "category": "Crisis & Suicide Support",
     "country": "Spain"
   },
@@ -1337,9 +1321,9 @@
   },
   {
     "name": "Lifeline",
-    "description": "Lifeline: 1995 (http://www.life1995.org.tw/)",
+    "description": "Lifeline: 1995 (https://www.life1995.org.tw/)",
     "phone": "1995",
-    "website": "http://www.life1995.org.tw/",
+    "website": "https://www.life1995.org.tw/",
     "category": "Crisis & Suicide Support",
     "country": "Taiwan"
   },
@@ -1401,9 +1385,9 @@
   },
   {
     "name": "Samaritans",
-    "description": "Samaritans (http://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout the United Kingdom. They provide a 24/7, toll-free crisis line, as well as local branches.",
+    "description": "Samaritans (https://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout the United Kingdom. They provide a 24/7, toll-free crisis line, as well as local branches.",
     "phone": "Online Support",
-    "website": "http://www.samaritans.org/",
+    "website": "https://www.samaritans.org/",
     "category": "Crisis & Suicide Support",
     "country": "England"
   },

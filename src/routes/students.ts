@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
+import { fileHotlines } from '../lib/hotlines';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { parseStoredClassification } from '../utils/ai';
 const router = Router();
@@ -303,6 +304,8 @@ router.get(
  * GET /api/students/hotlines
  *
  * Returns the full crisis hotline corpus, ordered by category then name.
+ * Source: prisma/data/hotlines.json (see lib/hotlines.ts); DB table is the
+ * fallback if the file cannot be loaded.
  *
  * Deliberately PUBLIC - no `authenticateJWT`. `/crisis` is an unauthenticated
  * route (frontend-student/src/App.tsx), and a student in crisis may not be
@@ -319,9 +322,14 @@ router.get(
   '/hotlines',
   async (_req: Request, res: Response) => {
     try {
-      const hotlines = await prisma.crisisHotline.findMany({
-        orderBy: [{ category: 'asc' }, { name: 'asc' }],
-      });
+      // Served from the version-controlled prisma/data/hotlines.json so the
+      // content is reviewed in PRs. If that file could not be loaded at
+      // startup, fall back to the table so the page is never empty.
+      const hotlines =
+        fileHotlines ??
+        (await prisma.crisisHotline.findMany({
+          orderBy: [{ category: 'asc' }, { name: 'asc' }],
+        }));
 
       res.status(200).json({ hotlines });
     } catch (error) {
