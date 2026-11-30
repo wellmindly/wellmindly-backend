@@ -143,4 +143,35 @@ describe('university minimum cohort of 10', () => {
     expect(body).not.toMatch(/"(userId|email|firstName|lastName|studentId|answers)"/);
     expect(body).not.toMatch(/\bs\d+\b/);
   });
+
+  it('hides participation figures when 1-9 enrolled students have not participated', async () => {
+    mockData(12, many(11, () => ({ score: 20 })));
+    const res = await get();
+    expect(res.body.suppressed).toBe(false);
+    expect(res.body.totalStudents).toBe(12);
+    expect(res.body.participatingStudents).toBeNull();
+    expect(res.body.participationRate).toBeNull();
+    expect(res.body.totalSubmissions).toBe(11);
+    expect(res.body.classificationDistribution.length).toBeGreaterThan(0);
+  });
+
+  it('hides participation figures with 11 of 21 (10 non-participants shown is fine)', async () => {
+    mockData(21, many(11, () => ({ score: 20 })));
+    expect((await get()).body.participatingStudents).toBe(11);
+  });
+
+  it('shows participation when everyone participated', async () => {
+    mockData(10, many(10, () => ({ score: 20 })));
+    const res = await get();
+    expect(res.body.participatingStudents).toBe(10);
+    expect(res.body.participationRate).toBe(100);
+  });
+
+  it('does not reveal the enrolled count when under 10', async () => {
+    mockData(3, many(3, () => ({ score: 20 })));
+    const res = await get();
+    expect(res.body.suppressed).toBe(true);
+    expect(res.body.totalStudents).toBeNull();
+    expect(res.body.participatingStudents).toBeNull();
+  });
 });

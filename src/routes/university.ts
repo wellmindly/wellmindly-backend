@@ -231,6 +231,9 @@ router.get(
         ? Math.round((participatingStudentIds.size / totalStudents) * 100)
         : 0;
 
+      const nonParticipants = totalStudents - participatingStudentIds.size;
+      const hideParticipation = suppressed || (nonParticipants > 0 && nonParticipants < MIN_COHORT_SIZE);
+
       res.status(200).json({
         university: {
           id: university.id,
@@ -239,11 +242,14 @@ router.get(
         },
         suppressed,
         minCohortSize: MIN_COHORT_SIZE,
-        totalStudents,
+        // Enrolled count: itself a small cell when under the minimum, so withheld then.
+        totalStudents: totalStudents < MIN_COHORT_SIZE ? null : totalStudents,
         // Below the minimum these would themselves describe a handful of students
         // ("3 participants", "100% of 2"), so they are null, not just the breakdowns.
-        participatingStudents: suppressed ? null : participatingStudentIds.size,
-        participationRate: suppressed ? null : participationRate,
+        // They are also null when the non-participants are 1..9: total minus
+        // participating would then reveal a group under the minimum.
+        participatingStudents: hideParticipation ? null : participatingStudentIds.size,
+        participationRate: hideParticipation ? null : participationRate,
         totalSubmissions: suppressed ? null : totalSubmissions,
         clusterAverage: suppressed ? 0 : clusterAverage,
         classificationDistribution: suppressed ? [] : classificationDistribution,
