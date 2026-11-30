@@ -1,0 +1,91 @@
+# Database migrations
+
+Production schema changes go through `prisma migrate deploy`, run by an Elastic
+Beanstalk predeploy hook before a new version is swapped in. The hook ships
+**inert**: it does nothing until the one-time baseline below is done and
+`prisma/MIGRATIONS_ENABLED` is added.
+
+## How it works
+
+- Hook: `.platform/hooks/predeploy/10_prisma_migrate.sh` (runs as root in
+  `/var/app/staging`).
+- If `prisma/MIGRATIONS_ENABLED` is not in the bundle, it exits 0 immediately.
+- If it is, it reads `DATABASE_URL` from the EB environment
+  (`/opt/elasticbeanstalk/bin/get-config environment`, value never printed),
+  runs `npx prisma migrate status` (informational), then
+  `npx prisma migrate deploy` (300 s timeout). Output lines containing
+  connection strings or the datasource host are filtered.
+- A non-zero exit makes EB abort the deployment; the previous version keeps
+  serving.
+- The deploy zip includes `.platform` and `prisma.config.ts`; `prisma` is a
+  runtime dependency so the CLI is installed on the instance.
+- The hook is under `hooks/` only (code deploys). It deliberately does not run
+  on environment-variable-only changes (`confighooks/`).
+
+Kill switch: delete `prisma/MIGRATIONS_ENABLED` in a PR, or on the instance
+`rm /var/app/staging/prisma/MIGRATIONS_ENABLED` before a manual redeploy.
+
+## One-time baseline (owner, from the laptop)
+
+Production was built with `prisma db push` and has probably never had its
+history recorded, so `migrate deploy` would fail with P3005 until the early
+migrations are marked as applied. Confirm the AWS account is 483591406664 first.
+
+1. Snapshot the database first: Operations workflow in the infra repo, task
+   `snapshot-database`. This is the rollback anchor.
+2. With `DATABASE_URL` pointing at production (laptop only), from a checkout of
+   this repo:
+   ```
+   npx prisma migrate status
+   psql "$DATABASE_URL" -c 'select migration_name, finished_at from _prisma_migrations'
+   ```
+   The table may not exist. Skip any `resolve` below that is already recorded.
+3. Mark as applied the migrations whose schema already exists in production
+   (verify with `\d "<Table>"` if unsure):
+   ```
+   for m in 20260529184213_init \
+            20260704140251_add_talkmindly_models \
+            20261020_add_access_control_tables \
+            20261030_newsletter_waitlist_duplicate_prevention; do
+     npx prisma migrate resolve --applied "$m"
+   done
+   ```
+4. Do **not** resolve the last three. They are idempotent (`IF NOT EXISTS`,
+   guarded `DO` blocks, a guarded data `UPDATE`), so `migrate deploy` is safe
+   whether or not production already has their objects:
+   - `20261109000000_baseline_undocumented_schema`: booking, audit and
+     notification tables, User columns, enum values. Production may have these
+     from `db push`; this migration fills any gaps.
+   - `20261114000000_add_apple_id`: `User.appleId` and its unique index.
+     Check with `\d "User"`; the code already depends on this column.
+   - `20261123000000_close_activated_counselor_invitations`: data-only backfill.
+5. Run `npx prisma migrate deploy`, then check
+   `psql "$DATABASE_URL" -c '\d "User"'` shows `appleId` and
+   `User_appleId_key`, and `migrate status` reports the database is up to date.
+6. Open a PR that adds an empty file `prisma/MIGRATIONS_ENABLED`. Its deploy is
+   the first to run the hook (a no-op, nothing pending). From then on every
+   deploy applies pending migrations before the swap.
+
+## Adding a migration afterwards
+
+Write it so the previous app version still works against the new schema
+(additive: new nullable columns, new tables). Ship it in the same PR as the code
+that needs it; the hook applies it before the new code serves traffic.
+
+## Rollback
+
+- App: roll back the EB version (infra `docs/runbooks.md`,
+  `update-environment --version-label <label>`). Additive migrations are
+  ignored by the older code.
+- Migrations are forward-only. There is no automatic down-migration. A failed
+  migration runs in one transaction (20261030 has its own) so it leaves the
+  schema unchanged, and the failed hook leaves the old version serving.
+- Data loss or a bad migration: restore the pre-change snapshot to a **new**
+  instance and cut over, only with the owner.
+- A failing hook blocks all deploys until fixed or disabled (kill switch above).
+
+## Other schema writers
+
+The app still runs some boot-time `CREATE ... IF NOT EXISTS` code
+(`src/services/contactSchema.ts`, `src/services/accessControl.ts`). These are
+unchanged by this hook.

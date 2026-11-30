@@ -35,7 +35,7 @@ jobs:
         run: npm run build
 
       - name: Package application
-        run: zip -r deploy.zip dist prisma data package.json package-lock.json .ebextensions
+        run: zip -r deploy.zip dist prisma prisma.config.ts data package.json package-lock.json .ebextensions .platform
 
 
       - name: Configure AWS credentials (OIDC)
