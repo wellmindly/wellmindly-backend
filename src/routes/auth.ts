@@ -3,6 +3,7 @@ import { Router, Request, Response } from 'express';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import prisma from '../lib/prisma';
 import { signToken } from '../lib/jwt';
+import { clearAuthStateCache } from '../lib/authState';
 import { env } from '../config/env';
 import { sendEmail, getOtpTemplate, getAccountDeletedTemplate } from '../utils/mailer';
 import { authenticateJWT } from '../utils/jwt';
@@ -734,19 +735,86 @@ router.post('/waitlist', async (req: Request, res: Response) => {
 
 const deleteOtpStore = new OtpStore();
 
+/**
+ * Counselor accounts cannot be hard-deleted: sessions, session notes and
+ * feedback of OTHER users (students) reference the counselor profile with no
+ * ON DELETE rule, so `user.delete()` fails with a foreign key error. Instead
+ * the counselor is anonymised in place: personal data is erased, the account
+ * can no longer sign in, upcoming bookings are cancelled, and the records
+ * students rely on (session history, feedback) stay attached to an anonymous
+ * "Deleted Counselor".
+ */
+async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
+  const now = new Date();
+  await prisma.$transaction([
+    // Upcoming bookings cannot be honoured any more
+    prisma.counselorSession.updateMany({
+      where: {
+        counselorId: profileId,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+        startTime: { gt: now },
+      },
+      data: { status: 'CANCELLED_BY_COUNSELOR', cancellationReason: 'Counselor account deleted' },
+    }),
+    prisma.counselorAvailability.deleteMany({ where: { counselorId: profileId } }),
+    prisma.counselorAvailabilityException.deleteMany({ where: { counselorId: profileId } }),
+    prisma.counselorProfile.update({
+      where: { id: profileId },
+      data: {
+        bio: null,
+        phone: null,
+        avatarUrl: null,
+        credentials: '',
+        specializations: [],
+        status: 'INACTIVE',
+        deletedAt: now,
+      },
+    }),
+    prisma.notification.deleteMany({ where: { userId: user.id } }),
+    // Free the invitation so the address can be invited or register again
+    prisma.counselorInvitation.deleteMany({ where: { email: user.email } }),
+    prisma.auditLog.updateMany({ where: { actorId: user.id }, data: { actorId: null } }),
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        email: `deleted-${user.id}@deleted.invalid`,
+        firstName: 'Deleted',
+        lastName: 'Counselor',
+        passwordHash: null,
+        googleId: null,
+        appleId: null,
+        talkNickname: null,
+        talkAvatar: null,
+        talkBio: null,
+        deletedAt: now,
+      },
+    }),
+  ]);
+  clearAuthStateCache(user.id);
+}
+
 async function deleteUserAndAssociatedData(userId: string) {
   // 1. Delete student counselor sessions
   await prisma.counselorSession.deleteMany({
     where: { studentId: userId },
   });
 
-  // 2. Unassign audit logs to preserve audit chain without orphan FK
+  // 2. Counselors: anonymise rather than delete (see anonymiseCounselor)
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, counselorProfile: { select: { id: true } } },
+  });
+  if (existing?.counselorProfile) {
+    return await anonymiseCounselor(existing, existing.counselorProfile.id);
+  }
+
+  // 3. Unassign audit logs to preserve audit chain without orphan FK
   await prisma.auditLog.updateMany({
     where: { actorId: userId },
     data: { actorId: null },
   });
 
-  // 3. Delete user record (cascading deletes quizResults, chatMessages, dailyCheckins, talkNotes, talkReplies, talkReactions, talkReports, notifications)
+  // 4. Delete user record (cascading deletes quizResults, chatMessages, dailyCheckins, talkNotes, talkReplies, talkReactions, talkReports, notifications)
   return await prisma.user.delete({
     where: { id: userId },
   });
