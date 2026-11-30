@@ -8,16 +8,23 @@ export interface TimeSlot {
   reason?: string;
 }
 
-export async function generateBookableSlots(
+type Availability = Awaited<ReturnType<typeof prisma.counselorAvailability.findMany>>;
+type AvailabilityException = Awaited<ReturnType<typeof prisma.counselorAvailabilityException.findMany>>;
+type BookedSession = Awaited<ReturnType<typeof prisma.counselorSession.findMany>>;
+
+/**
+ * Pure slot computation for one counselor from already-loaded rows.
+ * Layer 1: recurring rules (or default 08:00 - 18:00 UTC), Layer 2: exceptions,
+ * Layer 3: active booked sessions.
+ */
+function computeSlots(
   counselorId: string,
   startDateUtc: Date,
-  endDateUtc: Date
-): Promise<TimeSlot[]> {
-  // 1. Layer 1: Fetch recurring rules (if defined) or fallback to default 08:00 - 18:00 (8 AM to 6 PM)
-  const availabilities = await prisma.counselorAvailability.findMany({
-    where: { counselorId, isAvailable: true },
-  });
-
+  endDateUtc: Date,
+  availabilities: Availability,
+  exceptions: AvailabilityException,
+  existingSessions: BookedSession
+): TimeSlot[] {
   const rulesByDay: Record<number, typeof availabilities> = {};
   for (const rule of availabilities) {
     if (!rulesByDay[rule.dayOfWeek]) rulesByDay[rule.dayOfWeek] = [];
@@ -66,25 +73,6 @@ export async function generateBookableSlots(
 
   if (candidateSlots.length === 0) return [];
 
-  // 2. Layer 2: Fetch date-specific exceptions / blocked hours
-  const exceptions = await prisma.counselorAvailabilityException.findMany({
-    where: {
-      counselorId,
-      startDate: { lte: endDateUtc },
-      endDate: { gte: startDateUtc },
-    },
-  });
-
-  // 3. Layer 3: Fetch active booked sessions
-  const existingSessions = await prisma.counselorSession.findMany({
-    where: {
-      counselorId,
-      status: { notIn: ['CANCELLED_BY_STUDENT', 'CANCELLED_BY_COUNSELOR', 'EXPIRED'] },
-      startTime: { lte: endDateUtc },
-      endTime: { gte: startDateUtc },
-    },
-  });
-
   return candidateSlots.map((slot) => {
     // A slot that has already started is not bookable. Without this the "Today"
     // tab keeps offering this morning's hours all afternoon, and they book.
@@ -112,4 +100,69 @@ export async function generateBookableSlots(
       ...(reason ? { reason } : {}),
     };
   });
+}
+
+function groupByCounselor<T extends { counselorId: string }>(rows: T[]): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = out.get(row.counselorId);
+    if (list) list.push(row);
+    else out.set(row.counselorId, [row]);
+  }
+  return out;
+}
+
+/**
+ * Slots for many counselors with a fixed number of queries (3), instead of 3 per
+ * counselor. Result for each counselor is identical to generateBookableSlots.
+ */
+export async function generateBookableSlotsForCounselors(
+  counselorIds: string[],
+  startDateUtc: Date,
+  endDateUtc: Date
+): Promise<Map<string, TimeSlot[]>> {
+  const result = new Map<string, TimeSlot[]>();
+  if (counselorIds.length === 0) return result;
+
+  const [availabilities, exceptions, sessions] = await Promise.all([
+    prisma.counselorAvailability.findMany({
+      where: { counselorId: { in: counselorIds }, isAvailable: true },
+    }),
+    prisma.counselorAvailabilityException.findMany({
+      where: {
+        counselorId: { in: counselorIds },
+        startDate: { lte: endDateUtc },
+        endDate: { gte: startDateUtc },
+      },
+    }),
+    prisma.counselorSession.findMany({
+      where: {
+        counselorId: { in: counselorIds },
+        status: { notIn: ['CANCELLED_BY_STUDENT', 'CANCELLED_BY_COUNSELOR', 'EXPIRED'] },
+        startTime: { lte: endDateUtc },
+        endTime: { gte: startDateUtc },
+      },
+    }),
+  ]);
+
+  const availByC = groupByCounselor(availabilities);
+  const excByC = groupByCounselor(exceptions);
+  const sessByC = groupByCounselor(sessions);
+
+  for (const id of counselorIds) {
+    result.set(
+      id,
+      computeSlots(id, startDateUtc, endDateUtc, availByC.get(id) ?? [], excByC.get(id) ?? [], sessByC.get(id) ?? [])
+    );
+  }
+  return result;
+}
+
+export async function generateBookableSlots(
+  counselorId: string,
+  startDateUtc: Date,
+  endDateUtc: Date
+): Promise<TimeSlot[]> {
+  const map = await generateBookableSlotsForCounselors([counselorId], startDateUtc, endDateUtc);
+  return map.get(counselorId) ?? [];
 }
