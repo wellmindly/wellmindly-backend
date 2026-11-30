@@ -16,6 +16,7 @@ import {
 import { logWaitlistEvent, waitlistMetrics, maskEmail, generateRequestId } from '../utils/waitlistLogger';
 import { classifySubscriber } from '../utils/subscriberClassifier';
 import { ensureContactRequestSchema } from '../services/contactSchema';
+import { buildGeneralContactsWhere, buildGeneralContactsSqlWhere } from '../services/contactFilters';
 import { normalizeAvatarUrl } from './v1/counselors';
 import {
   buildCounselorPipeline,
@@ -705,42 +706,7 @@ router.get(
       const skip = (page - 1) * limit;
 
       const statusFilter = (req.query.status as string || '').toUpperCase().trim();
-      let whereClause: any = undefined;
-
-      if (type === 'newsletter') {
-        whereClause = {
-          OR: [
-            { name: { in: ['Newsletter Subscriber', 'Newsletter Waitlist'] } },
-            { subject: { contains: 'waitlist', mode: 'insensitive' } },
-            { subject: { contains: 'newsletter', mode: 'insensitive' } },
-          ],
-        };
-      } else if (type === 'inquiries') {
-        whereClause = {
-          AND: [
-            { name: { notIn: ['Newsletter Subscriber', 'Newsletter Waitlist'] } },
-            {
-              OR: [
-                { subject: null },
-                {
-                  AND: [
-                    { subject: { not: { contains: 'waitlist', mode: 'insensitive' } } },
-                    { subject: { not: { contains: 'newsletter', mode: 'insensitive' } } },
-                  ],
-                },
-              ],
-            },
-          ],
-        };
-      }
-
-      if (statusFilter && (statusFilter === 'VERIFIED' || statusFilter === 'PENDING')) {
-        if (whereClause) {
-          whereClause = { AND: [whereClause, { status: statusFilter }] };
-        } else {
-          whereClause = { status: statusFilter };
-        }
-      }
+      const whereClause = buildGeneralContactsWhere(type, statusFilter);
 
       await ensureContactRequestSchema();
 
@@ -758,14 +724,9 @@ router.get(
           prisma.contactRequest.count({ where: whereClause }),
         ]);
       } catch (prismaQueryError: any) {
-        console.warn('Prisma findMany query failed in GET /contacts/general, using raw SQL query fallback:', prismaQueryError?.message);
+        console.error('Prisma findMany query failed in GET /contacts/general, using raw SQL query fallback:', prismaQueryError?.message);
 
-        let sqlWhere = 'WHERE 1=1';
-        if (type === 'newsletter') {
-          sqlWhere += ` AND ("name" IN ('Newsletter Subscriber', 'Newsletter Waitlist') OR "subject" ILIKE '%waitlist%' OR "subject" ILIKE '%newsletter%')`;
-        } else if (type === 'inquiries') {
-          sqlWhere += ` AND ("name" NOT IN ('Newsletter Subscriber', 'Newsletter Waitlist') AND ("subject" IS NULL OR ("subject" NOT ILIKE '%waitlist%' AND "subject" NOT ILIKE '%newsletter%')))`;
-        }
+        const sqlWhere = buildGeneralContactsSqlWhere(type);
 
         const rawRows = await prisma.$queryRawUnsafe<any[]>(`
           SELECT "id", "name", "email", "subject", "message", "createdAt"
