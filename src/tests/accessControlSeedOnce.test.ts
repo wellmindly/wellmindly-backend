@@ -12,8 +12,15 @@ describe('access-control boot sync', () => {
     const tag = Date.now();
     const email = `resurrect.${tag}@example.test`;
     const domain = `resurrect-${tag}.example.test`;
+    let keepBypass: { id: string } | undefined;
+    let keepDomain: { id: string } | undefined;
     try {
       const first = await import('../services/accessControl');
+      // The boot sync imports the seed file only into an EMPTY table. On a fresh database (CI)
+      // deleting the only row would empty the table and legitimately re-import the seed, so keep
+      // one unrelated row in each table for the duration of the test.
+      keepBypass = await first.addBypassEmail(`keep.${tag}@example.test`, 'keeper');
+      keepDomain = await first.addAllowedDomain(`keep-${tag}.example.test`, 'keeper');
       const b = await first.addBypassEmail(email, 'temp');
       const d = await first.addAllowedDomain(domain, 'temp');
       expect((await first.getBypassEmails()).some((x) => x.email === email)).toBe(true);
@@ -32,6 +39,9 @@ describe('access-control boot sync', () => {
       expect((await second.isStudentEligible(email)).eligible).toBe(false);
     } finally {
       if (original !== null) fs.writeFileSync(DATA_FILE, original);
+      const ac = await import('../services/accessControl');
+      if (keepBypass) await ac.deleteBypassEmail(keepBypass.id);
+      if (keepDomain) await ac.deleteAllowedDomain(keepDomain.id);
     }
   });
 });
