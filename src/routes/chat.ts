@@ -3,6 +3,7 @@ import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { getGeminiClient } from '../utils/ai';
 import { env } from '../config/env';
 import prisma from '../lib/prisma';
+import { detectCrisis, CRISIS_CHAT_REPLY, DAILY_LIMIT_REPLY, CRISIS_PAGE_URL } from '../lib/crisisDetection';
 
 const router = Router();
 
@@ -177,6 +178,29 @@ router.post(
 
       const primaryModel = getPrimaryModelName();
       const maxRequests = getMaxRequestsForModel(primaryModel);
+
+      // Crisis check comes first, before the daily cap, the database and the AI.
+      // It is deterministic, so it works with no Gemini key, an AI outage, a
+      // safety-blocked model answer or an exhausted quota. A crisis message is
+      // never counted against the daily limit and always gets the fixed reply.
+      if (detectCrisis(message).isCrisis) {
+        console.warn('[WriteMindly] Crisis message detected; returning fixed crisis reply');
+        let used = 0;
+        try {
+          used = await getDailyRequestsUsed(userId);
+        } catch (usageErr) {
+          console.error('[WriteMindly] Could not read daily usage for crisis reply:', usageErr);
+        }
+        res.status(200).json({
+          response: CRISIS_CHAT_REPLY,
+          crisis: true,
+          crisisUrl: CRISIS_PAGE_URL,
+          remainingPercent: Math.max(0, 100 - Math.round((used / maxRequests) * 100)),
+          tokensUsed: used,
+        });
+        return;
+      }
+
       const dailyRequestsUsed = await getDailyRequestsUsed(userId);
       let remainingPercent = Math.max(0, 100 - Math.round((dailyRequestsUsed / maxRequests) * 100));
 
@@ -200,7 +224,9 @@ router.post(
         });
 
         res.status(200).json({
-          response: "I think we've covered a lot today. Let's take a deep breath, stretch, and sit with these feelings for a moment. You're doing okay.",
+          response: DAILY_LIMIT_REPLY,
+          crisis: false,
+          crisisUrl: CRISIS_PAGE_URL,
           remainingPercent: 0,
           tokensUsed: dailyRequestsUsed,
         });
@@ -296,6 +322,8 @@ router.post(
 
       res.status(200).json({
         response: replyText,
+        crisis: false,
+        crisisUrl: CRISIS_PAGE_URL,
         remainingPercent,
         tokensUsed: updatedRequestsUsed,
       });

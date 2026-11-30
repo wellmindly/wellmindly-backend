@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { env } from '../config/env';
+import { detectCrisis } from '../lib/crisisDetection';
 
 // Initialize the Gemini API client if API key is provided
 let genAI: GoogleGenerativeAI | null = null;
@@ -281,17 +282,7 @@ Return true only if there is a real, active safety concern. Do not flag standard
   }
 }
 
-// Deterministic crisis & safety heuristics (runs before AI and acts as guaranteed safety net)
-const CRISIS_PATTERNS = [
-  /\b(kill|end|take)\s+(my\s*self|my\s*life|it\s*all)\b/i,
-  /\b(commit|attempt|thinking\s+of)\s+suicide\b/i,
-  /\b(want\s+to|going\s+to|ready\s+to)\s+die\b/i,
-  /\b(hang|shoot|poison|overdose|drown|suffocate)\s+(my\s*self|me)\b/i,
-  /\b(cut|slit)\s+(my\s*wrist|my\s*throat|myself|my\s*arms?)\b/i,
-  /\b(better\s+off\s+dead|no\s+reason\s+to\s+live|don'?t\s+want\s+to\s+wake\s+up)\b/i,
-  /\b(suicidal|suicide|self[\s-]?harm)\b/i,
-  /\b(kms|kys)\b/i,
-];
+// Deterministic crisis detection lives in ../lib/crisisDetection (shared with WriteMindly chat).
 
 const HARASSMENT_PATTERNS = [
   /\b(f+[\*u]+c*k+|s+[\*h!]+i*t+|b+[\*i!]+t*c*h+|c+[\*u]+n*t+|f+[\*a!]+g+[\*o0]+t+|n+[\*i!]+g+[\*e3a]+r*)\b/i,
@@ -313,22 +304,35 @@ const HARASSMENT_PATTERNS = [
  */
 export async function evaluateContentSafety(
   content: string
-): Promise<{ isSafe: boolean; isCrisis: boolean; reason?: string; inputTokens: number; outputTokens: number }> {
+): Promise<{
+  isSafe: boolean;
+  isCrisis: boolean;
+  reason?: string;
+  inputTokens: number;
+  outputTokens: number;
+  /**
+   * True when the AI classifier was configured but failed (error, timeout,
+   * unparseable answer). The deterministic checks above still ran; callers
+   * must not treat "no crisis found" as "checked and clear" and should hold
+   * the content for human review instead of publishing it.
+   */
+  aiUnavailable?: boolean;
+}> {
   if (!content || !content.trim()) {
     return { isSafe: true, isCrisis: false, inputTokens: 0, outputTokens: 0 };
   }
 
-  // 1. Check Deterministic Crisis Patterns (immediate distress, self-harm, suicide)
-  for (const pattern of CRISIS_PATTERNS) {
-    if (pattern.test(content)) {
-      return {
-        isSafe: false,
-        isCrisis: true,
-        reason: 'Immediate safety or crisis keyword detected',
-        inputTokens: 0,
-        outputTokens: 0,
-      };
-    }
+  // 1. Deterministic crisis detection (self-harm, suicide). Runs first, needs no AI,
+  // and a match is final: the AI layer can never overturn it.
+  const crisis = detectCrisis(content);
+  if (crisis.isCrisis) {
+    return {
+      isSafe: false,
+      isCrisis: true,
+      reason: 'Immediate safety or crisis keyword detected',
+      inputTokens: 0,
+      outputTokens: 0,
+    };
   }
 
   // 2. Check Deterministic Harassment / Inappropriate Patterns
@@ -372,7 +376,10 @@ Return strictly a JSON object with this shape:
   "reason": string
 }`;
 
-      const result = await model.generateContent(prompt);
+      const result = (await Promise.race([
+        model.generateContent(prompt),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Safety classifier timed out')), 8000)),
+      ])) as any;
       const text = result.response.text();
       const parsed = JSON.parse(text);
 
@@ -391,7 +398,10 @@ Return strictly a JSON object with this shape:
         outputTokens,
       };
     } catch (err: any) {
-      console.warn('[evaluateContentSafety] Gemini semantic check failed, using heuristic results:', err.message || err);
+      // Fail safe: do not report "checked and clear". The deterministic layer found nothing,
+      // but the semantic layer did not run, so the caller must hold this for human review.
+      console.error('[evaluateContentSafety] Gemini semantic check failed, flagging aiUnavailable:', err.message || err);
+      return { isSafe: true, isCrisis: false, inputTokens: 0, outputTokens: 0, aiUnavailable: true };
     }
   }
 
