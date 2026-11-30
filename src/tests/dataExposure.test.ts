@@ -5,7 +5,7 @@ import request from 'supertest';
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   counselorSession: { findMany: vi.fn() },
-  quizResult: { findMany: vi.fn(), findUnique: vi.fn() },
+  quizResult: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn().mockResolvedValue(1) },
   $executeRawUnsafe: vi.fn().mockResolvedValue(0),
 }));
 vi.mock('../lib/prisma', () => ({ default: db }));
