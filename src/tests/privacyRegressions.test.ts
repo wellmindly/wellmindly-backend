@@ -32,7 +32,8 @@ const storedBlob = (label: string, i: number) =>
     answers: { responses: [i, 3, 4], summary: label },
   });
 
-function mockUniversityWithStudents(studentCount: number) {
+export type Row = { score: number; day?: string; quizId?: string; label?: string };
+function mockUniversityWithStudents(studentCount: number, rowFor?: (i: number) => Row) {
   db.university.findUnique.mockResolvedValue({ id: 'uni-1', name: 'Test U', domain: 'u.test', verified: true });
   const students = Array.from({ length: studentCount }, (_, i) => ({ id: `s${i}` }));
   db.user.findMany.mockResolvedValue(students);
@@ -40,11 +41,11 @@ function mockUniversityWithStudents(studentCount: number) {
     students.map((s, i) => ({
       id: `r${i}`,
       userId: s.id,
-      quizId: 'q1',
-      overallScore: 10 + i,
-      completedAt: new Date('2026-11-01T10:00:00Z'),
-      classification: storedBlob(i % 2 ? 'Steady' : 'Doing Well', i),
-      quiz: { id: 'q1', title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
+      quizId: rowFor?.(i).quizId ?? 'q1',
+      overallScore: rowFor?.(i).score ?? 20,
+      completedAt: new Date(`${rowFor?.(i).day ?? '2026-11-02'}T10:00:00Z`),
+      classification: storedBlob(rowFor?.(i).label ?? (i % 2 ? 'Steady' : 'Doing Well'), i),
+      quiz: { id: rowFor?.(i).quizId ?? 'q1', title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
     }))
   );
 }
@@ -52,14 +53,15 @@ function mockUniversityWithStudents(studentCount: number) {
 describe('University metrics privacy', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('groups by the band label only, never by the stored answers/feedback blob', async () => {
-    mockUniversityWithStudents(6);
+  it('groups by a server-derived band label, never by the stored (client-supplied) label or blob', async () => {
+    mockUniversityWithStudents(12);
     const res = await request(app).get('/api/university/metrics').set('Authorization', `Bearer ${tokenFor('UNIVERSITY', 'uni-1')}`);
 
     expect(res.status).toBe(200);
     expect(res.body.suppressed).toBe(false);
     const labels = res.body.classificationDistribution.map((d: any) => d.label).sort();
-    expect(labels).toEqual(['Doing Well', 'Steady']);
+    // Stored labels 'Steady' / 'Doing Well' were client text; the band comes from the score.
+    expect(labels).toEqual(['A demanding stretch']);
     const body = JSON.stringify(res.body);
     expect(body).not.toContain('private headline');
     expect(body).not.toContain('responses');
