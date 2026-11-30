@@ -8,3 +8,7 @@ node_modules
 data/*.backup.json
 uploads/
 
+
+# Build output: the deploy workflow runs `npm run build` itself
+dist/
+*.tsbuildinfo
