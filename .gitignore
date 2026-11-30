@@ -12,3 +12,7 @@ uploads/
 # Build output: the deploy workflow runs `npm run build` itself
 dist/
 *.tsbuildinfo
+
+# Personal data must not be committed
+daily-checkins.json
+data/*.backup.json

@@ -63,14 +63,9 @@ function readLocalData(): AccessControlData {
         createdAt: '2026-10-20T00:00:00.000Z',
       },
     ],
-    bypassEmails: [
-      {
-        id: 'byp_jmalani54',
-        email: 'jmalani54@gmail.com',
-        note: 'Admin Test / VIP Bypass Access',
-        createdAt: '2026-10-20T00:00:00.000Z',
-      },
-    ],
+    // No personal addresses in source or git: bypass emails live in the BypassEmail table
+    // and are managed from the admin console.
+    bypassEmails: [],
   };
 
   let primary: AccessControlData = { domains: [], bypassEmails: [] };

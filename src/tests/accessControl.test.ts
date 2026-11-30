@@ -20,13 +20,7 @@ describe('Access Control Service', () => {
   });
 
   it('normalizes emails properly', () => {
-    expect(normalizeEmail('  JMalani54@Gmail.Com  ')).toBe('jmalani54@gmail.com');
-  });
-
-  it('recognizes pre-seeded bypass email jmalani54@gmail.com', async () => {
-    const result = await isStudentEligible('jmalani54@gmail.com');
-    expect(result.eligible).toBe(true);
-    expect(result.reason).toBe('BYPASS_EMAIL');
+    expect(normalizeEmail('  Jane.Doe@Example.com  ')).toBe('jane.doe@example.com');
   });
 
   it('recognizes pre-seeded university domain ves.ac.in', async () => {

@@ -754,7 +754,7 @@ router.delete(
 
 /**
  * POST /api/admin/access-control/bypass-emails
- * Adds a new bypass student email (e.g. jmalani54@gmail.com).
+ * Adds a new bypass student email (e.g. user@example.com).
  */
 router.post(
   '/access-control/bypass-emails',
