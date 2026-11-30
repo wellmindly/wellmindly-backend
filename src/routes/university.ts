@@ -1,13 +1,42 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
-import { parseStoredClassification } from '../utils/ai';
+import { bandLabelForResult } from '../lib/wellbeing';
 
-// Smallest number of participating students for which per-band and per-quiz
-// breakdowns are returned. Below this a university admin could work out an
-// individual student's results from the distribution (e.g. one participant
-// means the distribution IS that student's result).
-const MIN_COHORT_SIZE = 5;
+// Product rule: nothing shown to a university may describe fewer than 10 students.
+// Below this a university admin could work out an individual student's results from
+// the distribution (e.g. one participant means the distribution IS that student's
+// result). Every number in the response is either a count of at least this many
+// distinct students, or is withheld.
+const MIN_COHORT_SIZE = 10;
+
+const OTHER_LABEL = 'Other (grouped to protect privacy)';
+
+/**
+ * Splits cells (each a set of distinct student ids) into shown and hidden so that:
+ *  - every shown cell has at least MIN_COHORT_SIZE distinct students, and
+ *  - the hidden cells together are either empty or have at least MIN_COHORT_SIZE
+ *    distinct students.
+ * The second rule is complementary suppression: a hidden remainder is derivable by
+ * subtracting the shown cells from a total, so it must be big enough to be shown too.
+ * When the remainder is too small, the smallest shown cell is folded into it.
+ */
+function partitionCells<T extends { students: Set<string> }>(cells: T[]): { shown: T[]; hidden: T[] } {
+  const shown = cells.filter((c) => c.students.size >= MIN_COHORT_SIZE).sort((a, b) => b.students.size - a.students.size);
+  const hidden = cells.filter((c) => c.students.size < MIN_COHORT_SIZE);
+  const union = () => new Set(hidden.flatMap((c) => [...c.students]));
+  while (hidden.length > 0 && union().size < MIN_COHORT_SIZE && shown.length > 0) {
+    hidden.push(shown.pop()!);
+  }
+  return { shown, hidden };
+}
+
+/** Monday (UTC) of the week containing the date, as YYYY-MM-DD. */
+function weekStart(d: Date): string {
+  const day = (d.getUTCDay() + 6) % 7; // Monday = 0
+  const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
+  return m.toISOString().slice(0, 10);
+}
 
 const router = Router();
 
@@ -106,27 +135,42 @@ router.get(
         ? Math.round(results.reduce((sum, r) => sum + r.overallScore, 0) / totalSubmissions)
         : 0;
 
-      // Classification distribution across the university cluster
-      const classificationCounts: Record<string, number> = {};
+      // Distinct participants. Everything below is gated on this reaching the minimum.
+      const participatingStudentIds = new Set(results.map((r) => r.userId));
+      const suppressed = participatingStudentIds.size < MIN_COHORT_SIZE;
+
+      // Classification distribution. The label is derived from score and quiz here,
+      // never read from QuizResult.classification: that column holds client-supplied
+      // text plus the student's answers and AI feedback. Bands with fewer than the
+      // minimum students are merged into one "Other" cell, which is itself kept at
+      // the minimum (see partitionCells), so no cell can be derived by subtraction.
+      const bandCells = new Map<string, { label: string; submissions: number; students: Set<string> }>();
       for (const r of results) {
-        // QuizResult.classification is a JSON blob holding the band label plus
-        // the student's individual answers and AI feedback. Only the band label
-        // may leave this route; grouping on the raw string sent each student's
-        // answers to the university dashboard as a "label".
-        const label = parseStoredClassification(r.classification).classification || 'Completed';
-        classificationCounts[label] = (classificationCounts[label] || 0) + 1;
+        const label = bandLabelForResult(r.quiz, r.overallScore);
+        const cell = bandCells.get(label) || { label, submissions: 0, students: new Set<string>() };
+        cell.submissions += 1;
+        cell.students.add(r.userId);
+        bandCells.set(label, cell);
       }
-      const classificationDistribution = Object.entries(classificationCounts).map(([label, count]) => ({
-        label,
-        count,
-        percentage: totalSubmissions > 0 ? Math.round((count / totalSubmissions) * 100) : 0,
-      }));
+      const bands = partitionCells([...bandCells.values()]);
+      const distributionRows = bands.shown.map((c) => ({ label: c.label, count: c.submissions }));
+      if (bands.hidden.length > 0 && bands.shown.length > 0) {
+        distributionRows.push({ label: OTHER_LABEL, count: bands.hidden.reduce((s, c) => s + c.submissions, 0) });
+      }
+      // A lone "Other" cell says nothing, so it is dropped.
+      const classificationDistribution = distributionRows.length > 1 || bands.hidden.length === 0
+        ? distributionRows.map((row) => ({
+            ...row,
+            percentage: totalSubmissions > 0 ? Math.round((row.count / totalSubmissions) * 100) : 0,
+          }))
+        : [];
 
       // Per-quiz cluster metrics (anonymous aggregates only)
-      const quizMap: Record<string, { title: string; category: string; maxScore: number; scores: number[]; students: Set<string> }> = {};
+      const quizMap: Record<string, { quizId: string; title: string; category: string; maxScore: number; scores: number[]; students: Set<string> }> = {};
       for (const r of results) {
         if (!quizMap[r.quizId]) {
           quizMap[r.quizId] = {
+            quizId: r.quizId,
             title: r.quiz.title,
             category: r.quiz.category,
             maxScore: r.quiz.maxScore,
@@ -138,13 +182,13 @@ router.get(
         quizMap[r.quizId].students.add(r.userId);
       }
 
-      // A quiz taken by fewer than MIN_COHORT_SIZE distinct students is left
-      // out entirely, and min/max are never sent: the lowest or highest score
-      // in a group is by definition one identifiable student's score.
-      const quizMetrics = Object.entries(quizMap)
-        .filter(([, data]) => data.students.size >= MIN_COHORT_SIZE)
-        .map(([quizId, data]) => ({
-        quizId,
+      // A quiz taken by fewer than the minimum distinct students is left out, and the
+      // omitted quizzes together also cover at least the minimum (or none), so
+      // totalSubmissions minus the listed quizzes cannot expose a small group.
+      // min/max are never sent: the lowest or highest score in a group is by
+      // definition one identifiable student's score.
+      const quizMetrics = partitionCells(Object.values(quizMap)).shown.map((data) => ({
+        quizId: data.quizId,
         title: data.title,
         category: data.category,
         maxScore: data.maxScore,
@@ -154,25 +198,41 @@ router.get(
         maxObservedScore: null,
       }));
 
-      // Submission volume over time: daily counts for trend visualization
-      const dailyVolume: Record<string, number> = {};
+      // Submission volume over time. Weekly, not daily: a day with one submission is
+      // one student's activity. Weeks are merged forward until each bucket covers at
+      // least the minimum distinct students; a short tail is folded into the previous
+      // bucket. Buckets therefore cover every submission and each is large enough
+      // (no remainder to derive). `date` is the first Monday of the bucket.
+      const weeks = new Map<string, { start: string; count: number; students: Set<string> }>();
       for (const r of results) {
-        const dayKey = r.completedAt.toISOString().slice(0, 10);
-        dailyVolume[dayKey] = (dailyVolume[dayKey] || 0) + 1;
+        const start = weekStart(r.completedAt);
+        const w = weeks.get(start) || { start, count: 0, students: new Set<string>() };
+        w.count += 1;
+        w.students.add(r.userId);
+        weeks.set(start, w);
       }
-      const submissionTrend = Object.entries(dailyVolume).map(([date, count]) => ({
-        date,
-        count,
-      }));
+      const submissionTrend: { date: string; count: number }[] = [];
+      let open: { start: string; count: number; students: Set<string> } | null = null;
+      for (const w of [...weeks.values()].sort((a, b) => a.start.localeCompare(b.start))) {
+        if (!open) open = { start: w.start, count: 0, students: new Set<string>() };
+        open.count += w.count;
+        w.students.forEach((s) => open!.students.add(s));
+        if (open.students.size >= MIN_COHORT_SIZE) {
+          submissionTrend.push({ date: open.start, count: open.count });
+          open = null;
+        }
+      }
+      if (open && submissionTrend.length > 0) {
+        submissionTrend[submissionTrend.length - 1].count += open.count;
+      }
 
-      // Participation rate: how many affiliated students have submitted at least one quiz
-      const participatingStudentIds = new Set(results.map((r) => r.userId));
+      // Participation rate: share of affiliated students with at least one submission.
       const participationRate = totalStudents > 0
         ? Math.round((participatingStudentIds.size / totalStudents) * 100)
         : 0;
 
-      // Small-cohort suppression: headline counts stay, breakdowns go.
-      const suppressed = participatingStudentIds.size < MIN_COHORT_SIZE;
+      const nonParticipants = totalStudents - participatingStudentIds.size;
+      const hideParticipation = suppressed || (nonParticipants > 0 && nonParticipants < MIN_COHORT_SIZE);
 
       res.status(200).json({
         university: {
@@ -182,10 +242,15 @@ router.get(
         },
         suppressed,
         minCohortSize: MIN_COHORT_SIZE,
-        totalStudents,
-        participatingStudents: participatingStudentIds.size,
-        participationRate,
-        totalSubmissions,
+        // Enrolled count: itself a small cell when under the minimum, so withheld then.
+        totalStudents: totalStudents < MIN_COHORT_SIZE ? null : totalStudents,
+        // Below the minimum these would themselves describe a handful of students
+        // ("3 participants", "100% of 2"), so they are null, not just the breakdowns.
+        // They are also null when the non-participants are 1..9: total minus
+        // participating would then reveal a group under the minimum.
+        participatingStudents: hideParticipation ? null : participatingStudentIds.size,
+        participationRate: hideParticipation ? null : participationRate,
+        totalSubmissions: suppressed ? null : totalSubmissions,
         clusterAverage: suppressed ? 0 : clusterAverage,
         classificationDistribution: suppressed ? [] : classificationDistribution,
         quizMetrics: suppressed ? [] : quizMetrics,
