@@ -344,6 +344,14 @@
     "country": "Canada"
   },
   {
+    "name": "9-8-8 Suicide Crisis Helpline",
+    "description": "9-8-8 is Canada's national suicide crisis helpline. Call or text 9-8-8, 24 hours a day, 7 days a week. Free and confidential. If someone's life may be at risk, call 911.",
+    "phone": "988",
+    "website": "",
+    "category": "Crisis & Suicide Support",
+    "country": "Canada"
+  },
+  {
     "name": "Canada Suicide Prevention Service",
     "description": "Canada Suicide Prevention Service can be reached at 1-833-456-4566 or 45645 (Text, 4 p.m. to midnight ET only) (http://www.crisisservicescanada.ca/) nationwide suicide prevention and support network.",
     "phone": "1-833-456-4566",
@@ -657,9 +665,9 @@
   },
   {
     "name": "Samaritans Mumbai",
-    "description": "Samaritans Mumbai: (samaritansmumbai.com) - +91 8422984528, +91 8422984529, +91 8422984530 - 3 pm to 9 pm, all days. samaritans.helpline@gmail.com. Helpline providing emotional support for those who are stressed, distressed, depressed, or suicidal.",
+    "description": "Samaritans Mumbai: +91 8422984528, +91 8422984529, +91 8422984530 - 3 pm to 9 pm, all days. samaritans.helpline@gmail.com. Helpline providing emotional support for those who are stressed, distressed, depressed, or suicidal.",
     "phone": "+918422984528",
-    "website": "http://samaritansmumbai.org/",
+    "website": "",
     "category": "Crisis & Suicide Support",
     "country": "India"
   },
@@ -1241,23 +1249,23 @@
   },
   {
     "name": "Zaupni telefon Samarijan in Sopotnik",
-    "description": "Zaupni telefon Samarijan in Sopotnik (https://www.telefon-samarijan.si/) is available 24-hours a day, 7-days a week. The purpose of the organisation is to be available for a conversation to anyone suffering from distress. The confidential phone call hotline is carried out in accordance with the fundamental principles of the international organisation IFOTES. Qualified volunteers can be reached on the toll-free telephone number 123 116 123.",
-    "phone": "116",
+    "description": "Zaupni telefon Samarijan in Sopotnik (https://www.telefon-samarijan.si/) is available 24-hours a day, 7-days a week. The purpose of the organisation is to be available for a conversation to anyone suffering from distress. The confidential phone call hotline is carried out in accordance with the fundamental principles of the international organisation IFOTES. Qualified volunteers can be reached on the toll-free telephone number 116 123.",
+    "phone": "116123",
     "website": "https://www.telefon-samarijan.si/",
     "category": "Crisis & Suicide Support",
     "country": "Slovenia"
   },
   {
     "name": "TOM – telefon za otroke in mladostnike",
-    "description": "TOM – telefon za otroke in mladostnike (https://www.e-tom.si) is available 7-days a week from 13:00 - 20:00 and is primarily meant for children and adolescents in distress. The telephone functions within the Association of Friends of Youth of Slovenia (ZPMS). It serves the purpose of providing emotional support for children and young people who face various questions, dilemmas or distress during the process of growing up. Advisers are available to callers needing to share their problems or are seeking advice and additional information on the toll-free telephone number 111 116 111.",
-    "phone": "116",
+    "description": "TOM – telefon za otroke in mladostnike (https://www.e-tom.si) is available 7-days a week from 12:00 - 20:00 and is primarily meant for children and adolescents in distress. The telephone functions within the Association of Friends of Youth of Slovenia (ZPMS). It serves the purpose of providing emotional support for children and young people who face various questions, dilemmas or distress during the process of growing up. Advisers are available to callers needing to share their problems or are seeking advice and additional information on the toll-free telephone number 116 111.",
+    "phone": "116111",
     "website": "https://www.e-tom.si/",
     "category": "Youth Support",
     "country": "Slovenia"
   },
   {
     "name": "Klic v duševni stiski",
-    "description": "Klic v duševni stiski (https://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/) is available 7-days a week 19:00 - 7:00. Counsellors of the hotline are trained to work with people and especially trained to talk with people who are having suicidal thoughts. However, you can call for help regardless of the cause of your distress. They are available on the telephone number 520-99-00 (01) 520-99-00.",
+    "description": "Klic v duševni stiski (https://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/) is available 7-days a week 19:00 - 7:00. Counsellors of the hotline are trained to work with people and especially trained to talk with people who are having suicidal thoughts. However, you can call for help regardless of the cause of your distress. They are available on the telephone number (01) 520-99-00.",
     "phone": "01 520-99-00",
     "website": "https://www.psih-klinika.si/koristne-informacije/klic-v-dusevni-stiski/",
     "category": "Crisis & Suicide Support",
@@ -1265,17 +1273,25 @@
   },
   {
     "name": "Ženska svetovalnica – krizni center",
-    "description": "Ženska svetovalnica – krizni center (https://www.drustvo-zenska-svetovalnica.si/o-nas) is available 24-hours a day, 7-days a week. It is a voluntary women's organisation that works in the field of psycho-social assistance and the self-help of women who are victims of violence. They offer free counseling, information on public service competencies and assistance in organizing self-help groups to women in need. They are available on the telephone number 31 233 211 +386 31 233 211.",
-    "phone": "+386",
+    "description": "Ženska svetovalnica – krizni center (https://www.drustvo-zenska-svetovalnica.si/o-nas) is available 24-hours a day, 7-days a week. It is a voluntary women's organisation that works in the field of psycho-social assistance and the self-help of women who are victims of violence. They offer free counseling, information on public service competencies and assistance in organizing self-help groups to women in need. They are available on the telephone number 031 233 211 (+386 31 233 211 from abroad).",
+    "phone": "+38631233211",
     "website": "https://www.drustvo-zenska-svetovalnica.si/o-nas",
     "category": "Domestic Violence",
     "country": "Slovenia"
   },
   {
     "name": "Teléfono de la Esperanza",
-    "description": "Teléfono de la Esperanza (https://www.telefonodelaesperanza.org) is open 24 hours a day, 7 days a week, allowing callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 003 717 717 003 717.",
-    "phone": "717",
+    "description": "Teléfono de la Esperanza (https://www.telefonodelaesperanza.org) offers a listening line for callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 717 003 717.",
+    "phone": "717003717",
     "website": "https://www.telefonodelaesperanza.org/",
+    "category": "Crisis & Suicide Support",
+    "country": "Spain"
+  },
+  {
+    "name": "Línea 024 de atención a la conducta suicida",
+    "description": "The 024 line of Spain's Ministry of Health (Ministerio de Sanidad) supports people with suicidal thoughts or behaviour and their families and friends. It is free, confidential, nationwide and open 24 hours a day, every day of the year. Call 024. If life is in immediate danger, call 112.",
+    "phone": "024",
+    "website": "https://www.sanidad.gob.es/linea024/home.htm",
     "category": "Crisis & Suicide Support",
     "country": "Spain"
   },
