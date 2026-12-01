@@ -4,6 +4,13 @@ import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import type { AuthenticatedRequest } from '../middleware/rbac';
 import { parseStoredClassification } from '../utils/ai';
 import { TalkStatus } from '../generated/prisma/enums';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import {
+  TALK_ESCALATE_ACTIONS,
+  TALK_AUTO_FLAG_ACTION,
+  sendEscalationEmail,
+} from '../services/talkEscalation';
 import { uploadToS3 } from '../utils/s3';
 import { parseImageUpload } from '../utils/imageUpload';
 import { parsePagination } from '../utils/pagination';
@@ -637,6 +644,117 @@ router.get(
     } catch (error) {
       console.error('Error fetching flagged content:', error);
       res.status(500).json({ error: 'Failed to fetch flagged content' });
+    }
+  }
+);
+
+const escalateSchema = z.object({
+  kind: z.enum(['crisis', 'counselor']),
+  note: z.string().trim().max(1000).optional(),
+});
+
+// Each escalation sends an email to the team, so cap how many one admin can
+// fire off. Keyed by admin id, falling back to IP.
+const escalateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => req.user?.sub || req.ip || 'unknown',
+  message: { error: 'Too many escalations, please try again in a few minutes' },
+});
+
+/**
+ * POST /api/admin/talk/:id/escalate
+ * Record that an admin escalated a TalkMindly post (crisis or counselor team),
+ * write an audit row and email CONTACT_NOTIFY_TO with the post id, kind and the
+ * admin's note. The email never contains the post text or who wrote it.
+ */
+router.post(
+  '/talk/:id/escalate',
+  authenticateJWT,
+  authorizeRoles('ADMIN', 'SUPER_ADMIN'),
+  escalateLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      const parsed = escalateSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid escalation: kind must be "crisis" or "counselor" and note at most 1000 characters' });
+        return;
+      }
+      const { kind, note } = parsed.data;
+      const id = req.params.id as string;
+
+      let entity: 'TalkNote' | 'TalkReply' = 'TalkNote';
+      const talkNote = await prisma.talkNote.findUnique({ where: { id }, select: { id: true } });
+      if (!talkNote) {
+        const reply = await prisma.talkReply.findUnique({ where: { id }, select: { id: true } });
+        if (!reply) {
+          res.status(404).json({ error: 'Post not found' });
+          return;
+        }
+        entity = 'TalkReply';
+      }
+
+      const audit = await prisma.auditLog.create({
+        data: {
+          actorId: req.user!.sub,
+          action: TALK_ESCALATE_ACTIONS[kind],
+          targetEntity: entity,
+          targetId: id,
+          ipAddress: req.ip || null,
+          details: { kind, note: note || null },
+        },
+      });
+
+      const emailed = await sendEscalationEmail({ postId: id, kind, note });
+
+      res.status(201).json({ success: true, escalation: { id: audit.id, kind, createdAt: audit.createdAt }, emailed });
+    } catch (error) {
+      console.error('Error escalating talk post:', error);
+      res.status(500).json({ error: 'Failed to escalate post' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/talk/:id/escalations
+ * Audit rows for one TalkMindly post: admin escalations and the automatic
+ * crisis-flag notification.
+ */
+router.get(
+  '/talk/:id/escalations',
+  authenticateJWT,
+  authorizeRoles('ADMIN', 'SUPER_ADMIN'),
+  async (req: Request, res: Response) => {
+    try {
+      const rows = await prisma.auditLog.findMany({
+        where: {
+          targetId: req.params.id as string,
+          action: { in: [...Object.values(TALK_ESCALATE_ACTIONS), TALK_AUTO_FLAG_ACTION] },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { actor: { select: { firstName: true, lastName: true } } },
+      });
+      res.status(200).json({
+        escalations: rows.map((r) => {
+          const d = (r.details || {}) as { kind?: string; note?: string | null; source?: string };
+          return {
+            id: r.id,
+            action: r.action,
+            kind: d.kind ?? (r.action === TALK_AUTO_FLAG_ACTION ? 'auto' : null),
+            note: d.note ?? null,
+            actorId: r.actorId,
+            actorName: r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : null,
+            createdAt: r.createdAt,
+          };
+        }),
+      });
+    } catch (error) {
+      console.error('Error fetching talk escalations:', error);
+      res.status(500).json({ error: 'Failed to fetch escalations' });
     }
   }
 );

@@ -5,6 +5,7 @@ import { detectCrisis } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
+import { notifyAutoCrisisFlag } from '../services/talkEscalation';
 
 const router = Router();
 
@@ -522,6 +523,10 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       },
     });
 
+    // Email the team once, so a crisis post is seen without anyone watching the
+    // console. Not awaited: it never throws and must not slow the student down.
+    if (moderation.isCrisis) void notifyAutoCrisisFlag({ entity: 'TalkNote', postId: note.id, flaggedAt: note.createdAt });
+
     const shapedNote = {
       id: note.id,
       nickname: note.nickname,
@@ -648,6 +653,8 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
         data: { isReported: true },
       });
     }
+
+    if (moderation.isCrisis) void notifyAutoCrisisFlag({ entity: 'TalkReply', postId: reply.id, flaggedAt: reply.createdAt });
 
     const shapedReply = {
       id: reply.id,

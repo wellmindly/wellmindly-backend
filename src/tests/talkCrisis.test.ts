@@ -19,6 +19,7 @@ vi.mock('../lib/prisma', () => ({
       update: (a: any) => mockNoteUpdate(a),
     },
     talkReply: { create: (a: any) => mockReplyCreate(a) },
+    auditLog: { findFirst: vi.fn().mockResolvedValue({ id: 'already-notified' }), create: vi.fn() },
   },
 }));
 
