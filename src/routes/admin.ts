@@ -6,6 +6,7 @@ import { parseStoredClassification } from '../utils/ai';
 import { TalkStatus } from '../generated/prisma/enums';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { COUNSELOR_RISK_FLAG_ACTION } from '../services/counselorRiskFlag';
 import {
   TALK_ESCALATE_ACTIONS,
   TALK_AUTO_FLAG_ACTION,
@@ -965,6 +966,39 @@ router.post(
     } catch (error) {
       console.error('Error checking eligibility:', error);
       res.status(500).json({ error: 'Failed to evaluate eligibility' });
+    }
+  }
+);
+
+/**
+ * GET /api/admin/sessions/:id/flags
+ * Counselor risk-flag audit rows for one counselor session, newest first.
+ */
+router.get(
+  '/sessions/:id/flags',
+  authenticateJWT,
+  authorizeRoles('ADMIN', 'SUPER_ADMIN'),
+  async (req: Request, res: Response) => {
+    try {
+      const rows = await prisma.auditLog.findMany({
+        where: { targetId: req.params.id as string, action: COUNSELOR_RISK_FLAG_ACTION },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { actor: { select: { firstName: true, lastName: true } } },
+      });
+      res.status(200).json({
+        flags: rows.map((r) => ({
+          id: r.id,
+          action: r.action,
+          note: ((r.details || {}) as { note?: string | null }).note ?? null,
+          actorId: r.actorId,
+          actorName: r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : null,
+          createdAt: r.createdAt,
+        })),
+      });
+    } catch (error) {
+      console.error('Error fetching session flags:', error);
+      res.status(500).json({ error: 'Failed to fetch flags' });
     }
   }
 );
