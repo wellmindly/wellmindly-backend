@@ -15,6 +15,8 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { uploadToS3, getS3Object } from '../../utils/s3';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
+import rateLimit from 'express-rate-limit';
+import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
 
 export function normalizeAvatarUrl(url?: string | null): string | null {
@@ -1338,7 +1340,61 @@ router.post('/me/sessions/:id/feedback', async (req: AuthenticatedRequest, res: 
     },
   });
 
+  // A 1-star engagement rating means "Risk / Needs Immediate Follow-up": alert
+  // the team once per session. Never fails the feedback that was just saved.
+  if (feedback.rating === 1) {
+    try {
+      await flagSessionRisk({ sessionId, counselorUserId: req.user!.sub, once: true, ipAddress: req.ip });
+    } catch (err) {
+      console.error('[counselors] auto risk flag failed:', err instanceof Error ? err.message : 'unknown error');
+    }
+  }
+
   sendSuccess(res, feedback, 201);
+});
+
+// Each flag emails the team, so cap how many one counselor can send.
+const riskFlagLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => (req as AuthenticatedRequest).user?.sub || req.ip || 'unknown',
+  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many flags, please try again later' } },
+});
+
+/**
+ * POST /api/v1/counselors/me/sessions/:id/flag-risk
+ * Counselor flags their own session for urgent follow-up. Audit row plus an
+ * email to CONTACT_NOTIFY_TO without student identity or the note.
+ */
+router.post('/me/sessions/:id/flag-risk', requireRoles(['COUNSELOR']), riskFlagLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  const sessionId = String(req.params.id);
+  const note = (req.body || {}).note;
+  if (note !== undefined && note !== null && (typeof note !== 'string' || note.trim().length > 1000)) {
+    sendError(res, 'INVALID_INPUT', 'note must be a string of at most 1000 characters', 400);
+    return;
+  }
+
+  const profile = await prisma.counselorProfile.findUnique({ where: { userId: req.user?.sub } });
+  const session = await prisma.counselorSession.findUnique({ where: { id: sessionId } });
+  if (!profile || !session || session.counselorId !== profile.id) {
+    sendError(res, 'NOT_FOUND', 'Session not found', 404);
+    return;
+  }
+
+  const result = await flagSessionRisk({
+    sessionId,
+    counselorUserId: req.user!.sub,
+    note: typeof note === 'string' ? note.trim() : null,
+    ipAddress: req.ip,
+  });
+  if (result.alreadyFlagged) {
+    sendSuccess(res, { alreadyFlagged: true });
+    return;
+  }
+  sendSuccess(res, { alreadyFlagged: false, emailed: result.emailed }, 201);
 });
 
 export default router;
