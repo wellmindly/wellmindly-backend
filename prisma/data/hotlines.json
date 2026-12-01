@@ -161,7 +161,7 @@
   },
   {
     "name": "Crisis Text Line",
-    "description": "The Crisis Text Line (crisistextline.org) is the only 24/7, nationwide crisis-intervention text-message hotline.",
+    "description": "The Crisis Text Line (crisistextline.org) is the only 24/7, nationwide crisis-intervention text-message hotline. Text HOME to 741741 from anywhere in the United States - free and confidential.",
     "phone": "Online Support",
     "website": "https://crisistextline.org/",
     "category": "Crisis & Suicide Support",
@@ -1449,9 +1449,9 @@
   },
   {
     "name": "Shout",
-    "description": "Shout (https://www.giveusashout.org/) is the UK's first free 24/7 text service for anyone in crisis anytime, anywhere. It is a place to go for those struggling to cope and in need of immediate help. Shout is an affiliate of the Crisis Text Line in the U.S.",
+    "description": "Shout (https://giveusashout.org) is the UK's free 24/7 text service for anyone in crisis. Text SHOUT to 85258 to start a conversation with a trained Shout volunteer. Shout is an affiliate of the Crisis Text Line in the U.S.",
     "phone": "Online Support",
-    "website": "https://www.giveusashout.org/",
+    "website": "https://giveusashout.org",
     "category": "Crisis & Suicide Support",
     "country": "England"
   },

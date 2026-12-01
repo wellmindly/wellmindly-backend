@@ -103,6 +103,19 @@ describe('GET /api/students/hotlines verified corrections', () => {
   });
 });
 
+describe('GET /api/students/hotlines text lines', () => {
+  it('lists Shout (text 85258, no call button) for the UK and the Crisis Text Line keyword for the US', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    const shout = list.filter((h) => h.country === 'England' && h.name === 'Shout');
+    expect(shout).toHaveLength(1);
+    expect(shout[0].phone).toBe('Online Support'); // text-only: no Call button
+    expect(shout[0].website).toBe('https://giveusashout.org');
+    expect(shout[0].description).toContain('Text SHOUT to 85258');
+    const ctl = list.find((h) => h.country === 'United States' && h.name === 'Crisis Text Line');
+    expect(ctl?.description).toContain('Text HOME to 741741');
+  });
+});
+
 describe('GET /api/students/hotlines fallback', () => {
   afterEach(() => {
     vi.doUnmock('fs');
