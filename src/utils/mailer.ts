@@ -371,6 +371,35 @@ export function getAccountDeletedTemplate(name?: string): string {
   `;
 }
 
+/**
+ * Sent to a student whose upcoming session was cancelled because the counselor
+ * deleted their account. `whenUtc` is already formatted with the zone shown.
+ */
+export function getCounselorUnavailableTemplate(opts: { name?: string; whenUtc: string; bookingUrl: string }): string {
+  const safeName = opts.name ? escapeHtml(opts.name) : 'there';
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Session cancelled - WellMindly</title>
+</head>
+<body style="font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; padding: 24px; margin: 0;">
+  <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 20px; padding: 36px; border: 1px solid #e2e8f0;">
+    <h2 style="color: #4f46e5; margin-top: 0; font-size: 22px;">Your session was cancelled</h2>
+    <p>Hello <strong>${safeName}</strong>,</p>
+    <p>Your session on <strong>${escapeHtml(opts.whenUtc)}</strong> was cancelled because your counselor is no longer available.</p>
+    <p>You can book another counselor from your dashboard: <a href="${escapeHtml(opts.bookingUrl)}">${escapeHtml(opts.bookingUrl)}</a></p>
+    <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 12px; color: #94a3b8;">
+      <p style="margin: 0;">&copy; 2026 WellMindly. All rights reserved.</p>
+      <p style="margin: 4px 0 0 0;">If you have any questions, reach out to info@wellmindly.com</p>
+    </div>
+  </div>
+</body>
+</html>
+  `;
+}
+
 export interface PasswordResetEmailOptions {
   name?: string;
   resetLink: string;

@@ -5,7 +5,7 @@ import prisma from '../lib/prisma';
 import { signToken } from '../lib/jwt';
 import { clearAuthStateCache } from '../lib/authState';
 import { env } from '../config/env';
-import { sendEmail, getOtpTemplate, getAccountDeletedTemplate } from '../utils/mailer';
+import { sendEmail, getOtpTemplate, getAccountDeletedTemplate, getCounselorUnavailableTemplate, redactEmail } from '../utils/mailer';
 import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
@@ -746,14 +746,21 @@ const deleteOtpStore = new OtpStore();
  */
 async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
   const now = new Date();
+  const upcomingWhere = {
+    counselorId: profileId,
+    status: { in: ['PENDING', 'CONFIRMED'] as ('PENDING' | 'CONFIRMED')[] },
+    startTime: { gt: now },
+  };
+  // Read before the cancel below changes their status, so each affected
+  // student can be told afterwards.
+  const affected = await prisma.counselorSession.findMany({
+    where: upcomingWhere,
+    select: { id: true, startTime: true, student: { select: { email: true, firstName: true, deletedAt: true } } },
+  });
   await prisma.$transaction([
     // Upcoming bookings cannot be honoured any more
     prisma.counselorSession.updateMany({
-      where: {
-        counselorId: profileId,
-        status: { in: ['PENDING', 'CONFIRMED'] },
-        startTime: { gt: now },
-      },
+      where: upcomingWhere,
       data: { status: 'CANCELLED_BY_COUNSELOR', cancellationReason: 'Counselor account deleted' },
     }),
     prisma.counselorAvailability.deleteMany({ where: { counselorId: profileId } }),
@@ -791,6 +798,36 @@ async function anonymiseCounselor(user: { id: string; email: string }, profileId
     }),
   ]);
   clearAuthStateCache(user.id);
+  // Not awaited: a slow or failing mail provider must never hold up or undo the deletion.
+  void notifyStudentsOfCancelledSessions(affected);
+}
+
+type CancelledSession = {
+  id: string;
+  startTime: Date;
+  student: { email: string; firstName: string; deletedAt: Date | null } | null;
+};
+
+/** Tells each student their upcoming session was cancelled. Never throws. */
+async function notifyStudentsOfCancelledSessions(sessions: CancelledSession[]): Promise<void> {
+  const bookingUrl = `${env.STUDENT_PORTAL_URL.replace(/\/+$/, '')}/dashboard?tab=sessionbooking`;
+  await Promise.all(
+    sessions.map(async (s) => {
+      const student = s.student;
+      if (!student || student.deletedAt || student.email.endsWith('@deleted.invalid')) return;
+      try {
+        const whenUtc = s.startTime.toUTCString().replace('GMT', 'UTC');
+        const sent = await sendEmail({
+          to: student.email,
+          subject: 'Your counseling session was cancelled',
+          html: getCounselorUnavailableTemplate({ name: student.firstName, whenUtc, bookingUrl }),
+        });
+        if (!sent) console.warn(`Counselor-deletion cancellation email not delivered to ${redactEmail(student.email)} (session ${s.id})`);
+      } catch (err) {
+        console.error(`Counselor-deletion cancellation email failed for ${redactEmail(student.email)} (session ${s.id}):`, err instanceof Error ? err.message : 'unknown error');
+      }
+    })
+  );
 }
 
 async function deleteUserAndAssociatedData(userId: string) {
