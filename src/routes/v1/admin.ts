@@ -8,6 +8,7 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { normalizeAvatarUrl } from './counselors';
 import { parsePagination } from '../../utils/pagination';
+import { parseSearch, matchAllWords } from '../../utils/search';
 import {
   closeInvitationFor,
   findActivatedCounselorEmails,
@@ -329,6 +330,20 @@ const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
     where.startTime = {};
     if (startDate) where.startTime.gte = startDate;
     if (endDate) where.startTime.lte = endDate;
+  }
+
+  // Optional ?search=: every word must match a student or counselor first/last name.
+  const search = parseSearch(req.query.search);
+  if (search) {
+    where.AND = [
+      ...(where.AND ?? []),
+      matchAllWords(search, [
+        (f) => ({ student: { firstName: f } }),
+        (f) => ({ student: { lastName: f } }),
+        (f) => ({ counselor: { user: { firstName: f } } }),
+        (f) => ({ counselor: { user: { lastName: f } } }),
+      ]),
+    ];
   }
 
   // Optional ?page=&limit=; the default window is large so the calendar (which sends

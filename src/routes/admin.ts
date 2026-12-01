@@ -15,6 +15,7 @@ import {
 import { uploadToS3 } from '../utils/s3';
 import { parseImageUpload } from '../utils/imageUpload';
 import { parsePagination } from '../utils/pagination';
+import { parseSearch, matchAllWords } from '../utils/search';
 import {
   getAllowedDomains,
   getBypassEmails,
@@ -191,7 +192,19 @@ router.get(
       // The v1 analytics endpoint counts students with `deletedAt: null`, so
       // without the same filter here the admin list is longer than the
       // headline figure sitting above it.
-      const studentWhere = { role: 'STUDENT' as const, deletedAt: null };
+      // Optional ?search= (name or email); the total below reflects the filtered set.
+      const search = parseSearch(req.query.search);
+      const studentWhere = {
+        role: 'STUDENT' as const,
+        deletedAt: null,
+        ...(search
+          ? matchAllWords(search, [
+              (f) => ({ firstName: f }),
+              (f) => ({ lastName: f }),
+              (f) => ({ email: f }),
+            ])
+          : {}),
+      };
       const [total, students] = await Promise.all([
         prisma.user.count({ where: studentWhere }),
         prisma.user.findMany({
@@ -363,7 +376,25 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const quizId = req.query.quizId as string | undefined;
-      const where = quizId ? { quizId } : {};
+      // Optional ?search= (student name/email or quiz title); total reflects the filtered set.
+      const search = parseSearch(req.query.search);
+      const where = {
+        ...(quizId ? { quizId } : {}),
+        ...(search
+          ? {
+              OR: [
+                {
+                  user: matchAllWords(search, [
+                    (f) => ({ firstName: f }),
+                    (f) => ({ lastName: f }),
+                    (f) => ({ email: f }),
+                  ]),
+                },
+                { quiz: { title: { contains: search, mode: 'insensitive' as const } } },
+              ],
+            }
+          : {}),
+      };
 
       const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 2000, maxLimit: 2000 });
       const [total, quizResults] = await Promise.all([

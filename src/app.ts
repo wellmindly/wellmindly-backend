@@ -76,6 +76,8 @@ app.use(
       }
     },
     credentials: true,
+    // Lets the admin console read the filtered total for server-side paging.
+    exposedHeaders: ['X-Total-Count'],
   })
 );
 
