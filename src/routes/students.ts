@@ -3,6 +3,7 @@ import prisma from '../lib/prisma';
 import { fileHotlines } from '../lib/hotlines';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { parseStoredClassification } from '../utils/ai';
+import { resolveTimeZone, localDateKey, localDayBounds } from '../lib/localDay';
 const router = Router();
 
 /**
@@ -35,8 +36,9 @@ router.get(
       let rating = null;
       if (user && user.dailyCheckins.length > 0) {
         const latestCheckin = user.dailyCheckins[0];
-        const today = new Date().toDateString();
-        const checkinDate = new Date(latestCheckin.createdAt).toDateString();
+        const tz = resolveTimeZone(user.timezone, req.query.timezone);
+        const today = localDateKey(new Date(), tz);
+        const checkinDate = localDateKey(new Date(latestCheckin.createdAt), tz);
         if (today === checkinDate) {
           rating = latestCheckin.rating;
         }
@@ -123,14 +125,15 @@ router.post(
         return;
       }
 
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const tz = resolveTimeZone(user.timezone, (req.body as { timezone?: unknown }).timezone);
+      const { start: todayStart, end: todayEnd } = localDayBounds(new Date(), tz);
 
       const existingCheckin = await prisma.dailyCheckin.findFirst({
         where: {
           userId: user.id,
           createdAt: {
             gte: todayStart,
+            lt: todayEnd,
           },
         },
       });
