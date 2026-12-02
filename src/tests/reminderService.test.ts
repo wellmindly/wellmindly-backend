@@ -79,6 +79,16 @@ describe('reminder scheduler', () => {
     expect(counselor).toContain('10:57');
     expect(counselor).toContain('UTC');
   });
+
+  it('puts the Time line after the greeting', async () => {
+    all = [mk('a', +T0 + 57 * MIN)];
+    await run(0);
+    for (const to of ['s@example.test', 'c@example.test']) {
+      const html = queued.mock.calls.find((c) => c[0].to === to)![0].html as string;
+      expect(html.indexOf('Hello')).toBeGreaterThan(-1);
+      expect(html.indexOf('<strong>Time:</strong>')).toBeGreaterThan(html.indexOf('Hello'));
+    }
+  });
 });
 
 describe('formatEmailTime', () => {

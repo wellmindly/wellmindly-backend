@@ -118,8 +118,8 @@ function sendSessionReminder(session: any, windowText: string): void {
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Counseling Session</h2>
-        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.student.timezone)}</p>
         <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.student.timezone)}</p>
         <p>Your session with <strong>${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         ${
           studentMeetingLink
@@ -140,8 +140,8 @@ function sendSessionReminder(session: any, windowText: string): void {
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Student Session</h2>
-        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.counselor.user.timezone)}</p>
         <p>Hello <strong>${escapeHtml(session.counselor.user.firstName)}</strong>,</p>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.counselor.user.timezone)}</p>
         <p>Your counseling session with <strong>${escapeHtml(session.student.firstName)} ${escapeHtml(session.student.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         ${
           counselorMeetingLink
