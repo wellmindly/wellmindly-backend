@@ -88,12 +88,13 @@ describe('WriteMindly chat crisis handling (AI unavailable)', () => {
     expect(res.body.response.toLowerCase()).toContain('local emergency number');
   });
 
-  it('ordinary message with AI missing gets the static fallback, crisis:false', async () => {
+  it('ordinary message with AI missing gets an honest 503 "unavailable", not a canned bot reply', async () => {
     const res = await post('I am so stressed about my exam');
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(503);
+    expect(res.body.unavailable).toBe(true);
     expect(res.body.crisis).toBe(false);
-    expect(typeof res.body.response).toBe('string');
-    expect(res.body.response.length).toBeGreaterThan(0);
+    expect(res.body.message).toMatch(/can't reply right now/i);
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('copy avoids banned brand words', async () => {
