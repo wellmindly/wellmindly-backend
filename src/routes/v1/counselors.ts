@@ -959,7 +959,7 @@ router.get('/me/sessions', async (req: AuthenticatedRequest, res: Response) => {
           user: profile.user,
           isModerator: true,
         })
-      : s.meetingLink,
+      : s.meetingLink || null,
   }));
 
   sendSuccess(res, enrichedSessions);

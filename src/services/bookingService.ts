@@ -155,7 +155,11 @@ export async function bookSessionTransaction(params: BookSessionParams) {
             <p style="margin: 4px 0;"><strong>Counselor:</strong> ${escapeHtml(counselor.user.firstName)} ${escapeHtml(counselor.user.lastName)} (${escapeHtml(counselor.credentials)})</p>
           </div>
           <p>
-            <a href="${studentMeetingLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Join Video Meeting</a>
+            ${
+              studentMeetingLink
+                ? `<a href="${studentMeetingLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Join Video Meeting</a>`
+                : 'Your video link will appear in the app before the session.'
+            }
           </p>
         </div>
       `,
@@ -171,7 +175,11 @@ export async function bookSessionTransaction(params: BookSessionParams) {
           <p>Hello <strong>${escapeHtml(counselor.user.firstName)}</strong>,</p>
           <p>Student <strong>${escapeHtml(student.firstName)} ${escapeHtml(student.lastName)}</strong> has booked a counseling session with you.</p>
           <p><strong>Scheduled UTC Time:</strong> ${formattedTime}</p>
-          <p><a href="${counselorMeetingLink}" style="background-color: #4f46e5; color: white; padding: 10px 20px; text-decoration: none; border-radius: 6px; display: inline-block;">Open Video Meeting Room</a></p>
+          ${
+            counselorMeetingLink
+              ? `<p><a href="${counselorMeetingLink}" style="background-color: #4f46e5; color: white; padding: 10px 20px; text-decoration: none; border-radius: 6px; display: inline-block;">Open Video Meeting Room</a></p>`
+              : '<p>The video link will appear in the portal before the session.</p>'
+          }
         </div>
       `,
     });
