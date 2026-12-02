@@ -46,7 +46,7 @@ describe('Jitsi Utilities (buildJitsiMeetingLink & extractJitsiRoomName)', () =>
 
     expect(link).toContain('https://meet.wellmindly.com/counseling-session-123#jwt=');
 
-    const token = link.split('#jwt=')[1];
+    const token = link!.split('#jwt=')[1];
     const decoded = jwt.verify(token, 'test_secret_12345') as any;
 
     expect(decoded.aud).toBe('wellmindly');
@@ -71,11 +71,28 @@ describe('Jitsi Utilities (buildJitsiMeetingLink & extractJitsiRoomName)', () =>
 
     expect(link).toContain('https://meet.wellmindly.com/counseling-session-456#jwt=');
 
-    const token = link.split('#jwt=')[1];
+    const token = link!.split('#jwt=')[1];
     const decoded = jwt.verify(token, 'test_secret_12345') as any;
 
     expect(decoded.room).toBe('counseling-session-456');
     expect(decoded.context.user.name).toBe('Bob Student');
     expect(decoded.context.user.moderator).toBe(false);
+  });
+});
+
+describe('buildJitsiMeetingLink without a room', () => {
+  it('returns null instead of the bare Jitsi homepage', () => {
+    delete process.env.JITSI_APP_SECRET;
+    const user = { id: 'u1', firstName: 'A', lastName: 'B', email: 'a@example.com' };
+    expect(buildJitsiMeetingLink({ baseLink: '', user, isModerator: false })).toBeNull();
+    expect(buildJitsiMeetingLink({ user, isModerator: true })).toBeNull();
+    expect(buildJitsiMeetingLink({ baseLink: 'https://meet.jit.si/', user, isModerator: true })).toBeNull();
+  });
+
+  it('returns null with a secret configured too (no JWT for an empty room)', () => {
+    process.env.JITSI_APP_SECRET = 'secret';
+    const user = { id: 'u1', firstName: 'A', lastName: 'B', email: 'a@example.com' };
+    expect(buildJitsiMeetingLink({ baseLink: '', user, isModerator: true })).toBeNull();
+    delete process.env.JITSI_APP_SECRET;
   });
 });

@@ -29,13 +29,15 @@ export function extractJitsiRoomName(linkOrName: string): string {
 /**
  * Generates a signed Jitsi JWT link for a specific participant (Moderator vs Guest).
  * If JITSI_APP_SECRET is not configured, it gracefully returns the clean base room link.
+ * Returns null when there is no room (empty link and name), so callers never hand out the bare Jitsi homepage.
  */
-export function buildJitsiMeetingLink(options: BuildJitsiLinkOptions): string {
+export function buildJitsiMeetingLink(options: BuildJitsiLinkOptions): string | null {
   const domain = process.env.JITSI_DOMAIN || 'meet.jit.si';
   const appId = process.env.JITSI_APP_ID || 'wellmindly';
   const secret = process.env.JITSI_APP_SECRET;
 
   const roomName = options.roomName || extractJitsiRoomName(options.baseLink || '');
+  if (!roomName) return null;
   const baseMeetingUrl = `https://${domain}/${roomName}`;
 
   // If no secret is configured (e.g. local dev without self-hosted Jitsi), return standard room URL
