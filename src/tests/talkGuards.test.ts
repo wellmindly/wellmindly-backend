@@ -257,16 +257,14 @@ describe('Talk report abuse', () => {
     expect(args.select.replies.where.reports).toEqual({ none: { userId: 'student-1' } });
   });
 
-  it('reply report: needs a visible reply, dedupes, hides at 2 reporters', async () => {
+  it('reply report: needs a visible reply, flags on first report so admins see it', async () => {
     h.replyFindUnique.mockResolvedValue({ id: 'r1', status: 'APPROVED', userId: 'other', note: { status: 'APPROVED', userId: 'author' } });
-    let res = await request(app).post('/api/talk/replies/r1/report').set(auth()).send({});
-    expect(res.status).toBe(200);
-    expect(h.replyUpdateMany).not.toHaveBeenCalled();
-
-    h.reportFindMany.mockResolvedValue([{ userId: 'a' }, { userId: 'b' }]);
-    await request(app).post('/api/talk/replies/r1/report').set(auth()).send({});
+    const first = await request(app).post('/api/talk/replies/r1/report').set(auth()).send({});
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({ success: true, hiddenForYou: true });
     expect(h.replyUpdateMany).toHaveBeenCalledWith({ where: { id: 'r1', status: 'APPROVED' }, data: { status: 'FLAGGED' } });
 
+    let res;
     h.replyFindUnique.mockResolvedValue({ id: 'r1', status: 'PENDING', userId: 'other', note: { status: 'APPROVED', userId: 'author' } });
     res = await request(app).post('/api/talk/replies/r1/report').set(auth()).send({});
     expect(res.status).toBe(404);

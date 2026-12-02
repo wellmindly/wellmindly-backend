@@ -901,17 +901,12 @@ router.post('/replies/:replyId/report', authenticateJWT, async (req: Request, re
       await prisma.talkReport.create({ data: { replyId: reply.id, userId, reason } });
     }
 
-    const reporters = await prisma.talkReport.findMany({
-      where: { replyId: reply.id },
-      select: { userId: true },
-      distinct: ['userId'],
+    // Replies have no isReported flag, so a reported reply can only reach the admin
+    // queue once flagged. Flag on the first report (as before) so admins see it.
+    await prisma.talkReply.updateMany({
+      where: { id: reply.id, status: TalkStatus.APPROVED },
+      data: { status: TalkStatus.FLAGGED }, // Hide reply for everyone pending review
     });
-    if (reporters.length >= REPORT_HIDE_THRESHOLD || isSafetyReason(reason)) {
-      await prisma.talkReply.updateMany({
-        where: { id: reply.id, status: TalkStatus.APPROVED },
-        data: { status: TalkStatus.FLAGGED }, // Hide reply for everyone pending review
-      });
-    }
 
     res.status(200).json({ success: true, hiddenForYou: true });
   } catch (err) {
