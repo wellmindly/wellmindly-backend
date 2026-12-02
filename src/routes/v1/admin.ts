@@ -309,7 +309,8 @@ router.put('/counselors/:id/status', async (req: AuthenticatedRequest, res: Resp
 /**
  * GET /api/v1/admin/calendar
  * GET /api/v1/admin/sessions
- * Master calendar filterable counselor-wise and student-wise
+ * Master calendar filterable counselor-wise and student-wise.
+ * Optional order=asc|desc sorts by startTime (default asc, oldest first).
  */
 const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
   const counselorId = typeof req.query.counselorId === 'string' ? req.query.counselorId : undefined;
@@ -321,6 +322,14 @@ const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
     sendError(res, 'INVALID_INPUT', 'startDate and endDate must be valid dates', 400);
     return;
   }
+
+  // Optional ?order=asc|desc on startTime; asc (oldest first) stays the default.
+  const orderRaw = req.query.order;
+  if (orderRaw !== undefined && orderRaw !== 'asc' && orderRaw !== 'desc') {
+    sendError(res, 'INVALID_INPUT', 'order must be asc or desc', 400);
+    return;
+  }
+  const order: 'asc' | 'desc' = orderRaw === 'desc' ? 'desc' : 'asc';
 
   const where: any = { deletedAt: null };
   if (counselorId) where.counselorId = counselorId;
@@ -369,7 +378,7 @@ const getMasterCalendar = async (req: AuthenticatedRequest, res: Response) => {
         select: { id: true, firstName: true, lastName: true, email: true },
       },
     },
-    orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+    orderBy: [{ startTime: order }, { id: order }],
   });
 
   sendSuccess(res, sessions);
