@@ -9,6 +9,7 @@ import { queueEmail } from '../../utils/emailQueue';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { isStudentEligible } from '../../services/accessControl';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
+import { formatEmailTime } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
 
 const router = Router();
@@ -305,20 +306,21 @@ router.post('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respo
   });
 
   // Queue async cancellation emails
-  const formattedTime = session.startTime.toUTCString();
+  const studentTime = formatEmailTime(session.startTime, session.student.timezone);
+  const counselorTime = formatEmailTime(session.startTime, session.counselor.user.timezone);
   const studentReason = reason || 'Cancelled by student';
 
   // Notification to student
   queueEmail({
     to: session.student.email,
-    subject: `Cancelled: Counseling Session on ${formattedTime}`,
+    subject: `Cancelled: Counseling Session on ${studentTime}`,
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Counseling Session Cancelled</h2>
         <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
         <p>Your session with <strong>${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</strong> has been cancelled.</p>
         <div style="background-color: #f8fafc; padding: 16px; border-radius: 8px; border-left: 4px solid #4f46e5; margin: 20px 0;">
-          <p style="margin: 4px 0;"><strong>Date & Time (UTC):</strong> ${formattedTime}</p>
+          <p style="margin: 4px 0;"><strong>Date & Time:</strong> ${studentTime}</p>
           <p style="margin: 4px 0;"><strong>Counselor:</strong> ${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</p>
           <p style="margin: 4px 0;"><strong>Reason:</strong> ${escapeHtml(studentReason)}</p>
         </div>
@@ -337,7 +339,7 @@ router.post('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respo
         <p>Hello <strong>${escapeHtml(session.counselor.user.firstName)}</strong>,</p>
         <p>Student <strong>${escapeHtml(session.student.firstName)} ${escapeHtml(session.student.lastName)}</strong> has cancelled their scheduled session.</p>
         <div style="background-color: #f8fafc; padding: 16px; border-radius: 8px; border-left: 4px solid #4f46e5; margin: 20px 0;">
-          <p style="margin: 4px 0;"><strong>Cancelled Time (UTC):</strong> ${formattedTime}</p>
+          <p style="margin: 4px 0;"><strong>Session Time:</strong> ${counselorTime}</p>
         </div>
         <p style="color: #64748b; font-size: 14px;">This slot is now available for other students to book.</p>
       </div>

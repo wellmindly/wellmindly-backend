@@ -2,6 +2,40 @@ import prisma from '../lib/prisma';
 import { queueEmail } from './emailQueue';
 import { escapeHtml } from './escapeHtml';
 import { buildJitsiMeetingLink } from './jitsi';
+import { formatEmailTime } from '../lib/emailTime';
+
+const TICK_MS = 5 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+
+/** Each reminder fires once, for sessions whose startTime is `offsetMs` ahead of the tick window. */
+const REMINDERS = [
+  { kind: '24h', text: '24 hours', offsetMs: 24 * 60 * MINUTE_MS },
+  { kind: '1h', text: '1 hour', offsetMs: 60 * MINUTE_MS },
+  { kind: '10m', text: '10 minutes', offsetMs: 10 * MINUTE_MS },
+] as const;
+
+// Second guard against duplicates (restart-free process, overlapping ticks, retries).
+// Bounded: oldest keys are dropped first (Map keeps insertion order).
+const SENT_MAX = 5000;
+const sent = new Map<string, true>();
+let lastTickAt: Date | null = null;
+
+function markSent(key: string): boolean {
+  if (sent.has(key)) return false;
+  sent.set(key, true);
+  while (sent.size > SENT_MAX) {
+    const oldest = sent.keys().next().value;
+    if (oldest === undefined) break;
+    sent.delete(oldest);
+  }
+  return true;
+}
+
+/** Test helper. */
+export function resetReminderState(): void {
+  sent.clear();
+  lastTickAt = null;
+}
 
 export function startReminderScheduler(): void {
   // Check reminders every 5 minutes
@@ -11,19 +45,33 @@ export function startReminderScheduler(): void {
     } catch (err) {
       console.error('[ReminderScheduler Error]:', err);
     }
-  }, 5 * 60 * 1000);
+  }, TICK_MS);
 }
 
-async function checkAndSendReminders(): Promise<void> {
-  const now = new Date();
+/**
+ * Windows are contiguous and non-overlapping: tick N covers [prevTick, now), and a reminder
+ * with offset X fires for sessions starting in [prevTick + X, now + X). Because the window
+ * is measured from the previous actual tick, interval drift cannot create gaps or overlaps.
+ * Only CONFIRMED sessions are reminded: bookings are created CONFIRMED and nothing in the
+ * product creates PENDING sessions, so PENDING is deliberately left out.
+ */
+export async function checkAndSendReminders(now: Date = new Date()): Promise<void> {
+  // After a long stall do not replay hours of windows; cap at two ticks.
+  const earliest = new Date(now.getTime() - 2 * TICK_MS);
+  let from = lastTickAt ?? new Date(now.getTime() - TICK_MS);
+  if (from < earliest) from = earliest;
+  lastTickAt = now;
 
-  // Find upcoming confirmed sessions within the next 24 hours that haven't been reminded
+  const smallest = Math.min(...REMINDERS.map((r) => r.offsetMs));
+  const largest = Math.max(...REMINDERS.map((r) => r.offsetMs));
+
   const upcomingSessions = await prisma.counselorSession.findMany({
     where: {
       status: 'CONFIRMED',
+      deletedAt: null,
       startTime: {
-        gte: now,
-        lte: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+        gte: new Date(from.getTime() + smallest),
+        lt: new Date(now.getTime() + largest),
       },
     },
     include: {
@@ -37,19 +85,11 @@ async function checkAndSendReminders(): Promise<void> {
   });
 
   for (const session of upcomingSessions) {
-    const diffMins = Math.floor((session.startTime.getTime() - now.getTime()) / (1000 * 60));
-
-    // Send 24h reminder (between 23h 50m and 24h)
-    if (diffMins >= 1430 && diffMins <= 1440) {
-      sendSessionReminder(session, '24 hours');
-    }
-    // Send 1h reminder (between 55m and 60m)
-    else if (diffMins >= 55 && diffMins <= 60) {
-      sendSessionReminder(session, '1 hour');
-    }
-    // Send 10m reminder (between 8m and 12m)
-    else if (diffMins >= 8 && diffMins <= 12) {
-      sendSessionReminder(session, '10 minutes');
+    const start = session.startTime.getTime();
+    for (const r of REMINDERS) {
+      if (start >= from.getTime() + r.offsetMs && start < now.getTime() + r.offsetMs) {
+        if (markSent(`${session.id}:${r.kind}`)) sendSessionReminder(session, r.text);
+      }
     }
   }
 }
@@ -78,6 +118,7 @@ function sendSessionReminder(session: any, windowText: string): void {
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Counseling Session</h2>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.student.timezone)}</p>
         <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
         <p>Your session with <strong>${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         <p style="margin: 20px 0;">
@@ -95,6 +136,7 @@ function sendSessionReminder(session: any, windowText: string): void {
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Student Session</h2>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.counselor.user.timezone)}</p>
         <p>Hello <strong>${escapeHtml(session.counselor.user.firstName)}</strong>,</p>
         <p>Your counseling session with <strong>${escapeHtml(session.student.firstName)} ${escapeHtml(session.student.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         <p style="margin: 20px 0;">

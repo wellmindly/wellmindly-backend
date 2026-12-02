@@ -15,6 +15,7 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { uploadToS3, getS3Object } from '../../utils/s3';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
+import { formatEmailTime } from '../../lib/emailTime';
 import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
@@ -1113,7 +1114,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
   const profile = await prisma.counselorProfile.findUnique({ where: { userId: req.user?.sub }, include: { user: true } });
   const session = await prisma.counselorSession.findFirst({
     where: { id: sessionId, deletedAt: null },
-    include: { student: { select: { email: true, firstName: true } } },
+    include: { student: { select: { email: true, firstName: true, timezone: true } } },
   });
 
   // Another counselor's session is reported as missing, as on the notes route.
@@ -1165,7 +1166,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
   });
 
   if (status === 'CANCELLED_BY_COUNSELOR') {
-    const formattedTime = session.startTime.toUTCString();
+    const formattedTime = formatEmailTime(session.startTime, session.student.timezone);
     queueEmail({
       to: session.student.email,
       subject: `Cancelled: Counseling Session on ${formattedTime}`,
@@ -1173,7 +1174,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">Counseling Session Cancelled</h2>
           <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
-          <p>Your session with <strong>${escapeHtml(profile.user.firstName)} ${escapeHtml(profile.user.lastName)}</strong> on ${formattedTime} (UTC) has been cancelled by your counselor.</p>
+          <p>Your session with <strong>${escapeHtml(profile.user.firstName)} ${escapeHtml(profile.user.lastName)}</strong> on ${formattedTime} has been cancelled by your counselor.</p>
           <p style="margin: 4px 0;"><strong>Reason:</strong> ${escapeHtml(updated?.cancellationReason || 'Cancelled by counselor')}</p>
           <p style="color: #64748b; font-size: 14px;">You can book another session whenever you are ready.</p>
         </div>
