@@ -927,6 +927,34 @@ router.put('/me/availability', async (req: AuthenticatedRequest, res: Response) 
   sendSuccess(res, updated);
 });
 
+// What a counselor may see about a student and a session. Deliberately no email
+// (messages go through send-email by studentId), no raw feedback `answers` JSON
+// and no duplicated studentId fields: student.id is the only identifier.
+const COUNSELOR_STUDENT_SELECT = { id: true, firstName: true, lastName: true } as const;
+const COUNSELOR_NOTE_SELECT = {
+  id: true,
+  sessionId: true,
+  title: true,
+  content: true,
+  isPrivate: true,
+  isDraft: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+const COUNSELOR_SESSION_SELECT = {
+  id: true,
+  startTime: true,
+  endTime: true,
+  status: true,
+  meetingLink: true,
+  cancellationReason: true,
+  version: true,
+  createdAt: true,
+  updatedAt: true,
+  studentFeedback: { select: { id: true, rating: true, comments: true, createdAt: true } },
+  counselorFeedback: { select: { id: true, rating: true, summaryNote: true, createdAt: true } },
+} as const;
+
 /**
  * GET /api/v1/counselors/me/sessions
  */
@@ -940,15 +968,45 @@ router.get('/me/sessions', async (req: AuthenticatedRequest, res: Response) => {
     return;
   }
 
+  // Optional window/paging. With none of these the result is the full history, as before.
+  const parseDate = (v: unknown): Date | null | undefined => {
+    if (v === undefined || v === '') return undefined;
+    const d = new Date(String(v));
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const from = parseDate(req.query.from);
+  const to = parseDate(req.query.to);
+  const before = parseDate(req.query.before);
+  if (from === null || to === null || before === null) {
+    sendError(res, 'INVALID_INPUT', 'from, to and before must be valid ISO dates', 400);
+    return;
+  }
+  let limit: number | undefined;
+  if (req.query.limit !== undefined && req.query.limit !== '') {
+    limit = Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      sendError(res, 'INVALID_INPUT', 'limit must be an integer from 1 to 500', 400);
+      return;
+    }
+  }
+  const startTimeFilter: { gte?: Date; lte?: Date; lt?: Date } = {};
+  if (from) startTimeFilter.gte = from;
+  if (to) startTimeFilter.lte = to;
+  if (before) startTimeFilter.lt = before;
+
   const sessions = await prisma.counselorSession.findMany({
-    where: { counselorId: profile.id, deletedAt: null },
-    include: {
-      student: { select: { id: true, firstName: true, lastName: true, email: true } },
-      notes: true,
-      studentFeedback: true,
-      counselorFeedback: true,
+    where: {
+      counselorId: profile.id,
+      deletedAt: null,
+      ...(Object.keys(startTimeFilter).length ? { startTime: startTimeFilter } : {}),
+    },
+    select: {
+      ...COUNSELOR_SESSION_SELECT,
+      student: { select: COUNSELOR_STUDENT_SELECT },
+      notes: { select: COUNSELOR_NOTE_SELECT },
     },
     orderBy: { startTime: 'desc' },
+    ...(limit ? { take: limit } : {}),
   });
 
   const enrichedSessions = sessions.map((s) => ({
@@ -1206,15 +1264,16 @@ router.get('/me/students/:studentId/timeline', async (req: AuthenticatedRequest,
         id: studentId,
         studentSessions: { some: { counselorId: profile.id, deletedAt: null } },
       },
-      select: { id: true, firstName: true, lastName: true, email: true },
+      select: COUNSELOR_STUDENT_SELECT,
     }),
     prisma.counselorSession.findMany({
       where: { counselorId: profile.id, studentId, deletedAt: null },
-      include: { studentFeedback: true, counselorFeedback: true },
+      select: COUNSELOR_SESSION_SELECT,
       orderBy: { startTime: 'desc' },
     }),
     prisma.sessionNote.findMany({
       where: { counselorId: profile.id, studentId, deletedAt: null },
+      select: COUNSELOR_NOTE_SELECT,
       orderBy: { createdAt: 'desc' },
     }),
   ]);
