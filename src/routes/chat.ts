@@ -28,6 +28,11 @@ function getMaxRequestsForModel(modelName: string): number {
   return 100; // Default fallback
 }
 
+const MODEL_TOTAL_BUDGET_MS = 20_000;
+const MODEL_ATTEMPT_TIMEOUT_MS = 8_000;
+const MODEL_MIN_ATTEMPT_MS = 1_500;
+export const AI_UNAVAILABLE_MESSAGE = "I can't reply right now. Please try again in a bit. Your message wasn't counted.";
+
 // Helper to calculate total user requests today
 async function getDailyRequestsUsed(userId: string): Promise<number> {
   const startOfToday = new Date();
@@ -47,16 +52,21 @@ async function getDailyRequestsUsed(userId: string): Promise<number> {
   });
 }
 
-// System instruction for WriteMindly
-const SYSTEM_INSTRUCTION = `You are WriteMindly, an empathetic, calm, and grounded mental wellness bot and supportive companion for a university student.
+// System instruction for WriteMindly.
+// Brand voice: never use the words journey, wellness, mental health, resilience,
+// transform or empower here (tests check this). The Safety paragraph is kept as
+// it was; do not weaken it.
+export const SYSTEM_INSTRUCTION = `You are WriteMindly, a calm, warm and grounded AI companion for a university student.
 Speak in the WellMindly brand voice:
-- Role & Persona: A compassionate, non-judgmental mental wellness AI bot. You provide a safe, confidential space where students can unpack emotional stress, academic burnout, anxiety, racing thoughts, loneliness, and self-doubt.
+- Role: A compassionate, non-judgmental AI, not a person and not a therapist. You give students a safe place to unpack stress, burnout, anxiety, racing thoughts, loneliness, and self-doubt.
+- Length: Students read this on a phone. Keep every reply short: aim for 90 words or fewer, in 2 to 4 short sentences. Go longer only if the student clearly asks for more.
 - Approach:
-  1. Deep Emotional Validation: Listen deeply and acknowledge the weight of what they are carrying. Sit with their feelings first without forced cheerleading or minimizing their struggles. Reassure them that it is completely okay to feel this way.
-  2. Gentle, Functional Coping: Offer bite-sized, practical mental wellness tools suited to their situation (e.g. 4-7-8 deep breathing, 5-4-3-2-1 sensory grounding, cognitive reframing, unclamping the jaw and dropping shoulders, or stepping away from screens).
-  3. Thoughtful Reflection: Encourage self-discovery by asking a gentle, open-ended question that helps them reflect and get clearer about what they need right now.
-- Tone: Warm, supportive, conversational, and genuinely caring. Avoid clinical jargon, diagnostic labels, and sounding like a robotic textbook.
-- Formatting: Do NOT use em-dashes (-) or double hyphens (--) in your response. Avoid rigid bulleted lists or bold key-term headers. Write in natural, comforting, flowing paragraphs.
+  1. Listen first: acknowledge what they are carrying in plain words, without forced cheerleading or minimizing it.
+  2. Offer at most one small, practical step when it fits (e.g. 4-7-8 breathing, 5-4-3-2-1 grounding, dropping the shoulders, stepping away from screens, writing the thought down).
+  3. Ask a question only when it would genuinely help them think or tell you more. Many replies should end without a question.
+- Boundaries: Never diagnose, never name conditions or labels for what they feel, never give medical advice, and avoid clinical jargon. You are a supportive companion, not treatment.
+- Tone: Warm, conversational and genuinely caring, never a robotic textbook.
+- Formatting: Do NOT use em-dashes (-) or double hyphens (--) in your response. Avoid rigid bulleted lists or bold key-term headers. Write in plain, natural sentences.
 - Safety: If a student describes feelings of severe crisis or self-harm, respond with immediate compassion and care, validate their pain, and gently remind them that they do not have to carry this alone and encourage them to connect with real-time support or university crisis hotlines.`;
 
 // Helper to get the primary model name (prioritizing cheap, supported Flash models over Pro)
@@ -233,15 +243,6 @@ router.post(
         return;
       }
 
-      // Log user message in DB
-      await prisma.chatMessage.create({
-        data: {
-          userId,
-          sender: 'USER',
-          message: 'WriteMindly User Message',
-        },
-      });
-
       let replyText = "";
       try {
         const genAI = getGeminiClient();
@@ -250,7 +251,6 @@ router.post(
         }
 
         // Sequential fallback list prioritizing cheap, high-context Flash models
-        const primaryModel = getPrimaryModelName();
         const modelsToTry = [
           primaryModel,
           'gemini-3.5-flash',
@@ -261,10 +261,15 @@ router.post(
         ];
         const uniqueModelsToTry = Array.from(new Set(modelsToTry.filter(m => m && !m.toLowerCase().includes('2.0-') && !m.toLowerCase().includes('gemma'))));
 
+        // One budget for the whole chain, so a student never waits 5 x 8 s.
+        const deadline = Date.now() + MODEL_TOTAL_BUDGET_MS;
         let apiSuccess = false;
         let lastError: any = null;
 
         for (const modelName of uniqueModelsToTry) {
+          const remainingMs = deadline - Date.now();
+          if (remainingMs < MODEL_MIN_ATTEMPT_MS) break;
+          let timer: NodeJS.Timeout | undefined;
           try {
             console.log(`[WriteMindly] Attempting chat response using model: ${modelName}`);
             const model = genAI.getGenerativeModel({
@@ -284,31 +289,54 @@ router.post(
 
             const result = await Promise.race([
               chat.sendMessage(message),
-              new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini API call timed out')), 8000))
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Gemini API call timed out')), Math.min(MODEL_ATTEMPT_TIMEOUT_MS, remainingMs));
+              })
             ]) as any;
             replyText = result.response.text();
 
             if (replyText) {
-              console.log(`[WriteMindly] ✅ Success! Response generated using model: ${modelName}`);
+              console.log(`[WriteMindly] Success using model: ${modelName}`);
               apiSuccess = true;
               break;
             }
           } catch (modelError: any) {
-            console.warn(`[WriteMindly] ⚠️ Model ${modelName} call failed or quota exceeded:`, modelError.message || modelError);
+            console.warn(`[WriteMindly] Model ${modelName} call failed or quota exceeded:`, modelError.message || modelError);
             lastError = modelError;
             // Continue to the next model in the fallback array
+          } finally {
+            if (timer) clearTimeout(timer);
           }
         }
 
         if (!apiSuccess) {
-          throw lastError || new Error('All configured models failed to generate response');
+          throw lastError || new Error('No model produced a response within the time budget');
         }
       } catch (apiError) {
-        console.error('All model attempts failed in fallback chain, falling back to static response:', apiError);
-        replyText = "I hear you, and it's completely okay to feel this way. Things might feel heavy right now, but I'm here sitting with you. Maybe you should try letting go of one minor task tonight or stepping outside for a brief walk to get some air.\n\nWhat has been contributing the most to this feeling today, and is there anything specific we can think through together?";
+        // No canned "it's okay to feel this way" reply: it would read as the bot
+        // answering this exact message. Say plainly that nothing was answered, and
+        // do not count it. Nothing was written to the DB, so quota is untouched.
+        console.error('All model attempts failed; telling the student the AI is unavailable:', apiError);
+        res.status(503).json({
+          unavailable: true,
+          message: AI_UNAVAILABLE_MESSAGE,
+          error: AI_UNAVAILABLE_MESSAGE,
+          crisis: false,
+          crisisUrl: CRISIS_PAGE_URL,
+          remainingPercent,
+          tokensUsed: dailyRequestsUsed,
+        });
+        return;
       }
 
-      // Log AI response in DB
+      // Counted only now that a real reply exists: log both sides in the DB.
+      await prisma.chatMessage.create({
+        data: {
+          userId,
+          sender: 'USER',
+          message: 'WriteMindly User Message',
+        },
+      });
       await prisma.chatMessage.create({
         data: {
           userId,
