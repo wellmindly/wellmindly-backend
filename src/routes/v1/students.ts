@@ -246,7 +246,7 @@ router.get('/sessions/me', async (req: AuthenticatedRequest, res: Response) => {
           user: student,
           isModerator: false,
         })
-      : s.meetingLink,
+      : s.meetingLink || null,
   }));
 
   sendSuccess(res, enrichedSessions);

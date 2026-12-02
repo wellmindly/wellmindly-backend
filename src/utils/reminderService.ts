@@ -80,10 +80,14 @@ function sendSessionReminder(session: any, windowText: string): void {
         <h2 style="color: #4f46e5;">Upcoming Counseling Session</h2>
         <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
         <p>Your session with <strong>${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
-        <p style="margin: 20px 0;">
+        ${
+          studentMeetingLink
+            ? `<p style="margin: 20px 0;">
           <a href="${studentMeetingLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Join Video Call</a>
         </p>
-        <p>Meeting URL: <a href="${studentMeetingLink}">${studentMeetingLink}</a></p>
+        <p>Meeting URL: <a href="${studentMeetingLink}">${studentMeetingLink}</a></p>`
+            : '<p>Your video link will appear in the app before the session.</p>'
+        }
       </div>
     `,
   });
@@ -97,9 +101,13 @@ function sendSessionReminder(session: any, windowText: string): void {
         <h2 style="color: #4f46e5;">Upcoming Student Session</h2>
         <p>Hello <strong>${escapeHtml(session.counselor.user.firstName)}</strong>,</p>
         <p>Your counseling session with <strong>${escapeHtml(session.student.firstName)} ${escapeHtml(session.student.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
-        <p style="margin: 20px 0;">
+        ${
+          counselorMeetingLink
+            ? `<p style="margin: 20px 0;">
           <a href="${counselorMeetingLink}" style="background-color: #4f46e5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Launch Meeting Room</a>
-        </p>
+        </p>`
+            : '<p>The video link will appear in the portal before the session.</p>'
+        }
       </div>
     `,
   });
