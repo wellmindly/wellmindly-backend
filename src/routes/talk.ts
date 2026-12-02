@@ -6,10 +6,58 @@ import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
 import { notifyAutoCrisisFlag } from '../services/talkEscalation';
+import { validateNickname } from '../lib/nickname';
 
 const router = Router();
 
 const isAdminRole = (role?: string) => role === 'ADMIN' || role === 'SUPER_ADMIN';
+
+export const NOTE_MAX_CHARS = 280;
+export const REPLY_MAX_CHARS = 500;
+// A crisis note is kept (flagged, visible to nobody else) even when it is over
+// the normal cap, so the team reads what the student wrote. Beyond this it is cut.
+const CRISIS_STORE_MAX_CHARS = 4000;
+const REPORT_HIDE_THRESHOLD = 2;
+const SAFETY_REASON_RE = /\b(crisis|self[\s_-]?harm|suicid\w*|safety|danger\w*|threat\w*)\b/i;
+
+type PreparedContent = { ok: true; content: string } | { ok: false; error: string };
+
+// Crisis detection runs BEFORE the profanity filter and the size cap. A student
+// who swears, or writes a long message, while saying they want to die must reach
+// the crisis path (flag + support message), never a "keep it friendly" or a
+// "too long" rejection.
+function prepareContent(raw: unknown, max: number, tooLongMessage: string): PreparedContent {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return { ok: false, error: 'Content cannot be empty' };
+  if (detectCrisis(raw).isCrisis) return { ok: true, content: raw.slice(0, CRISIS_STORE_MAX_CHARS) };
+  if (containsProfanity(raw)) {
+    return { ok: false, error: 'Please keep your message friendly and supportive. Profanity or explicit content is not allowed.' };
+  }
+  if (raw.length > max) return { ok: false, error: tooLongMessage };
+  return { ok: true, content: raw };
+}
+
+function cleanReason(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 500) : null;
+}
+const isSafetyReason = (reason: string | null) =>
+  !!reason && (SAFETY_REASON_RE.test(reason) || detectCrisis(reason).isCrisis);
+
+// Nickname changes: User has no "nickname changed at" column and updatedAt moves
+// on every unrelated update, so a hard once-a-week rule is not enforceable
+// without a migration. This per-instance limiter caps changes instead.
+const NICKNAME_CHANGES_PER_DAY = 3;
+const nicknameChanges = new Map<string, number[]>();
+function nicknameChangeAllowed(userId: string, now = Date.now()): boolean {
+  const recent = (nicknameChanges.get(userId) || []).filter((t) => now - t < 24 * 3600_000);
+  nicknameChanges.set(userId, recent);
+  return recent.length < NICKNAME_CHANGES_PER_DAY;
+}
+function recordNicknameChange(userId: string, now = Date.now()) {
+  nicknameChanges.set(userId, [...(nicknameChanges.get(userId) || []), now]);
+}
+export function _resetNicknameChangesForTests() {
+  nicknameChanges.clear();
+}
 
 // TalkMindly is a student peer-support space. Every route needs a token, and
 // only students (plus admins, who moderate) may use it: a counselor or a
@@ -208,27 +256,34 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
       return;
     }
 
-    if (nickname && nickname !== user.talkNickname) {
-      const existing = await prisma.user.findUnique({
-        where: { talkNickname: nickname },
-      });
-      if (existing) {
-        res.status(400).json({ error: 'This nickname is already taken by another peer' });
+    let newNickname: string | null = null;
+    if (nickname) {
+      const checked = validateNickname(nickname);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
         return;
+      }
+      if (checked.value !== user.talkNickname) {
+        const existing = await prisma.user.findFirst({
+          where: { talkNickname: { equals: checked.value, mode: 'insensitive' }, NOT: { id: userId } },
+          select: { id: true },
+        });
+        if (existing) {
+          res.status(400).json({ error: 'This nickname is already taken by another peer' });
+          return;
+        }
+        if (user.talkNickname && !nicknameChangeAllowed(userId)) {
+          res.status(429).json({ error: 'You have changed your nickname a few times today. Try again tomorrow.' });
+          return;
+        }
+        newNickname = checked.value;
       }
     }
 
     const updateData: any = {};
     if (acceptTerms !== undefined) updateData.talkTermsAccepted = acceptTerms;
     if (bio !== undefined) updateData.talkBio = bio;
-
-    if (nickname) {
-      if (user.talkNickname && !isAdminRole(req.user?.role)) {
-        res.status(400).json({ error: 'Nickname can only be set once' });
-        return;
-      }
-      updateData.talkNickname = nickname;
-    }
+    if (newNickname) updateData.talkNickname = newNickname;
 
     if (avatar) {
       if (user.talkAvatar && !isAdminRole(req.user?.role)) {
@@ -238,16 +293,26 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
       updateData.talkAvatar = avatar;
     }
 
-    const updatedUser = await prisma.user.update({
-      where: { id: userId },
-      data: updateData,
-      select: {
-        talkNickname: true,
-        talkAvatar: true,
-        talkBio: true,
-        talkTermsAccepted: true,
-      },
-    });
+    const userSelect = {
+      talkNickname: true,
+      talkAvatar: true,
+      talkBio: true,
+      talkTermsAccepted: true,
+    } as const;
+    let updatedUser;
+    if (newNickname && user.talkNickname) {
+      // A changed nickname also replaces the old one on this student's existing
+      // notes and replies: the point of changing it is to stop showing the old one.
+      const [u] = await prisma.$transaction([
+        prisma.user.update({ where: { id: userId }, data: updateData, select: userSelect }),
+        prisma.talkNote.updateMany({ where: { userId }, data: { nickname: newNickname } }),
+        prisma.talkReply.updateMany({ where: { userId }, data: { nickname: newNickname } }),
+      ]);
+      updatedUser = u;
+      recordNicknameChange(userId);
+    } else {
+      updatedUser = await prisma.user.update({ where: { id: userId }, data: updateData, select: userSelect });
+    }
 
     res.status(200).json(updatedUser);
   } catch (err) {
@@ -354,6 +419,8 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
     const notes = await prisma.talkNote.findMany({
       where: {
         roomId: req.params.roomId as string,
+        // A note the viewer reported is hidden for them straight away.
+        reports: { none: { userId } },
         OR: [
           { status: TalkStatus.APPROVED },
           { userId: userId }, // Author can see their own flagged/pending notes
@@ -374,6 +441,7 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
         createdAt: true,
         replies: {
           where: {
+            reports: { none: { userId } },
             OR: [
               { status: TalkStatus.APPROVED },
               { userId: userId },
@@ -438,26 +506,16 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       return;
     }
 
-    const { content } = req.body as { content: string };
-
-    if (!content || content.trim().length === 0) {
-      res.status(400).json({ error: 'Content cannot be empty' });
+    const prepared = prepareContent(
+      (req.body as { content?: unknown })?.content,
+      NOTE_MAX_CHARS,
+      `Content exceeds ${NOTE_MAX_CHARS} characters limit`,
+    );
+    if (!prepared.ok) {
+      res.status(400).json({ error: prepared.error });
       return;
     }
-
-    // Crisis detection runs BEFORE the profanity filter. A student who swears while
-    // saying they want to die must reach the crisis path (flag + support message),
-    // never a "keep it friendly" rejection.
-    const hasProfanity = !detectCrisis(content).isCrisis && containsProfanity(content);
-    if (hasProfanity) {
-      res.status(400).json({ error: 'Please keep your message friendly and supportive. Profanity or explicit content is not allowed.' });
-      return;
-    }
-
-    if (content.length > 280) {
-      res.status(400).json({ error: 'Content exceeds 280 characters limit' });
-      return;
-    }
+    const content = prepared.content;
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -582,21 +640,16 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
       return;
     }
 
-    const { content } = req.body as { content: string };
-
-    if (!content || content.trim().length === 0) {
-      res.status(400).json({ error: 'Content cannot be empty' });
+    const prepared = prepareContent(
+      (req.body as { content?: unknown })?.content,
+      REPLY_MAX_CHARS,
+      `Reply exceeds ${REPLY_MAX_CHARS} characters limit`,
+    );
+    if (!prepared.ok) {
+      res.status(400).json({ error: prepared.error });
       return;
     }
-
-    // Crisis detection runs BEFORE the profanity filter. A student who swears while
-    // saying they want to die must reach the crisis path (flag + support message),
-    // never a "keep it friendly" rejection.
-    const hasProfanity = !detectCrisis(content).isCrisis && containsProfanity(content);
-    if (hasProfanity) {
-      res.status(400).json({ error: 'Please keep your message friendly and supportive. Profanity or explicit content is not allowed.' });
-      return;
-    }
+    const content = prepared.content;
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -764,36 +817,49 @@ router.post('/notes/:noteId/report', authenticateJWT, async (req: Request, res: 
       return;
     }
 
-    const { reason } = (req.body || {}) as { reason?: string };
+    const reason = cleanReason((req.body || {}).reason);
 
-    // Validate that note exists
+    // Only a note the reporter can see can be reported: an approved one.
     const note = await prisma.talkNote.findUnique({
       where: { id: req.params.noteId as string },
     });
 
-    if (!note) {
+    if (!note || note.status !== TalkStatus.APPROVED) {
       res.status(404).json({ error: 'Note not found' });
       return;
     }
+    if (note.userId === userId) {
+      res.status(400).json({ error: "You can't report your own note. You can delete it instead." });
+      return;
+    }
 
-    await prisma.talkReport.create({
-      data: {
-        noteId: req.params.noteId as string,
-        userId,
-        reason,
-      },
+    // One report per student per note. Best effort: the table has no unique
+    // key on (note, user), so two simultaneous taps could both get through.
+    const already = await prisma.talkReport.findFirst({
+      where: { noteId: note.id, userId },
+      select: { id: true },
+    });
+    if (!already) {
+      await prisma.talkReport.create({ data: { noteId: note.id, userId, reason } });
+    }
+
+    const reporters = await prisma.talkReport.findMany({
+      where: { noteId: note.id },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    const hideForAll = reporters.length >= REPORT_HIDE_THRESHOLD || isSafetyReason(reason);
+
+    // Pending review for everyone only at 2 distinct reporters or a safety
+    // reason. Otherwise the note stays up for others and is hidden for the reporter.
+    await prisma.talkNote.updateMany({
+      where: { id: note.id, status: TalkStatus.APPROVED },
+      data: hideForAll
+        ? { isReported: true, status: TalkStatus.FLAGGED }
+        : { isReported: true },
     });
 
-    // Update note flag
-    await prisma.talkNote.update({
-      where: { id: req.params.noteId as string },
-      data: {
-        isReported: true,
-        status: TalkStatus.FLAGGED, // Flag note pending review
-      },
-    });
-
-    res.status(200).json({ success: true });
+    res.status(200).json({ success: true, hiddenForYou: true });
   } catch (err) {
     console.error('Error reporting note:', err);
     res.status(500).json({ error: 'Failed to report note' });
@@ -809,34 +875,45 @@ router.post('/replies/:replyId/report', authenticateJWT, async (req: Request, re
       return;
     }
 
-    const { reason } = (req.body || {}) as { reason?: string };
+    const reason = cleanReason((req.body || {}).reason);
 
-    // Validate that reply exists
     const reply = await prisma.talkReply.findUnique({
       where: { id: req.params.replyId as string },
+      include: { note: { select: { status: true, userId: true } } },
     });
 
-    if (!reply) {
+    // Only a reply the reporter can see: approved, under a note they can see.
+    const noteVisible = reply && (reply.note.status === TalkStatus.APPROVED || reply.note.userId === userId);
+    if (!reply || !noteVisible || reply.status !== TalkStatus.APPROVED) {
       res.status(404).json({ error: 'Reply not found' });
       return;
     }
+    if (reply.userId === userId) {
+      res.status(400).json({ error: "You can't report your own reply. You can delete it instead." });
+      return;
+    }
 
-    await prisma.talkReport.create({
-      data: {
-        replyId: req.params.replyId as string,
-        userId,
-        reason,
-      },
+    const already = await prisma.talkReport.findFirst({
+      where: { replyId: reply.id, userId },
+      select: { id: true },
     });
+    if (!already) {
+      await prisma.talkReport.create({ data: { replyId: reply.id, userId, reason } });
+    }
 
-    await prisma.talkReply.update({
-      where: { id: req.params.replyId as string },
-      data: {
-        status: TalkStatus.FLAGGED, // Hide reply pending review
-      },
+    const reporters = await prisma.talkReport.findMany({
+      where: { replyId: reply.id },
+      select: { userId: true },
+      distinct: ['userId'],
     });
+    if (reporters.length >= REPORT_HIDE_THRESHOLD || isSafetyReason(reason)) {
+      await prisma.talkReply.updateMany({
+        where: { id: reply.id, status: TalkStatus.APPROVED },
+        data: { status: TalkStatus.FLAGGED }, // Hide reply for everyone pending review
+      });
+    }
 
-    res.status(200).json({ success: true });
+    res.status(200).json({ success: true, hiddenForYou: true });
   } catch (err) {
     console.error('Error reporting reply:', err);
     res.status(500).json({ error: 'Failed to report reply' });

@@ -81,6 +81,9 @@ app.use(
   })
 );
 
+// Chat and Talk carry short text only. A tight limit here, before the general
+// one below, stops a multi-megabyte message reaching the model or the database.
+app.use(['/api/chat', '/api/talk'], express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
@@ -228,6 +231,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   const code = err?.code as string | undefined;
   // Prisma's known request errors carry a code we can map to a real status.
   const mapped =
+    err?.type === 'entity.too.large' ? { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'That request is too large' } :
     code === 'P2025' ? { status: 404, code: 'NOT_FOUND', message: 'Record not found' } :
     code === 'P2002' ? { status: 409, code: 'ALREADY_EXISTS', message: 'That value is already taken' } :
     code === 'P2003' ? { status: 409, code: 'IN_USE', message: 'That record is still referenced elsewhere' } :
