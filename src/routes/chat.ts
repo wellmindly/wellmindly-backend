@@ -3,6 +3,7 @@ import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { getGeminiClient } from '../utils/ai';
 import { env } from '../config/env';
 import prisma from '../lib/prisma';
+import { resolveTimeZone, localDayBounds } from '../lib/localDay';
 import { detectCrisis, CRISIS_CHAT_REPLY, DAILY_LIMIT_REPLY, CRISIS_PAGE_URL } from '../lib/crisisDetection';
 
 const router = Router();
@@ -33,17 +34,53 @@ const MODEL_ATTEMPT_TIMEOUT_MS = 8_000;
 const MODEL_MIN_ATTEMPT_MS = 1_500;
 export const AI_UNAVAILABLE_MESSAGE = "I can't reply right now. Please try again in a bit. Your message wasn't counted.";
 
-// Helper to calculate total user requests today
-async function getDailyRequestsUsed(userId: string): Promise<number> {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+export const CHAT_MESSAGE_MAX_CHARS = 4000;
+const HISTORY_MAX_TURNS = 20;
+const HISTORY_MAX_CHARS = 8000;
+
+type HistoryItem = { sender: 'user' | 'model'; text: string };
+
+// Keeps what is sent to the model small: the most recent turns that fit the
+// character budget, well-formed, and starting with a student turn (Gemini
+// rejects a history that opens with a model turn).
+export function trimHistory(history: unknown): HistoryItem[] {
+  if (!Array.isArray(history)) return [];
+  const clean: HistoryItem[] = [];
+  for (const h of history) {
+    if (h && typeof h.text === 'string' && h.text.trim() && (h.sender === 'user' || h.sender === 'model')) {
+      clean.push({ sender: h.sender, text: h.text });
+    }
+  }
+  const out: HistoryItem[] = [];
+  let chars = 0;
+  for (let i = clean.length - 1; i >= 0 && out.length < HISTORY_MAX_TURNS; i--) {
+    const text = clean[i].text.slice(0, HISTORY_MAX_CHARS);
+    if (chars + text.length > HISTORY_MAX_CHARS) break;
+    chars += text.length;
+    out.unshift({ sender: clean[i].sender, text });
+  }
+  while (out.length && out[0].sender !== 'user') out.shift();
+  return out;
+}
+
+// Looks up the student's timezone, then counts today's requests in their local day.
+async function getDailyRequestsUsed(userId: string, tzHint?: unknown): Promise<number> {
+  let stored: string | null = null;
+  try {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+    stored = u?.timezone ?? null;
+  } catch {
+    // fall back to the hint, then UTC
+  }
+  const { start, end } = localDayBounds(new Date(), resolveTimeZone(stored, tzHint));
 
   return await prisma.chatMessage.count({
     where: {
       userId,
       sender: 'USER',
       createdAt: {
-        gte: startOfToday,
+        gte: start,
+        lt: end,
       },
       message: {
         startsWith: 'WriteMindly User Message',
@@ -96,7 +133,7 @@ router.get(
         return;
       }
 
-      const dailyRequestsUsed = await getDailyRequestsUsed(userId);
+      const dailyRequestsUsed = await getDailyRequestsUsed(userId, req.query.timezone);
       const primaryModel = getPrimaryModelName();
       const maxRequests = getMaxRequestsForModel(primaryModel);
       const remainingPercent = Math.max(0, 100 - Math.round((dailyRequestsUsed / maxRequests) * 100));
@@ -175,13 +212,14 @@ router.post(
         return;
       }
 
-      const { sessionId, message, history = [] } = req.body as {
-        sessionId: string;
-        message: string;
-        history: { sender: 'user' | 'model'; text: string }[];
+      const { sessionId, message, history: rawHistory, timezone } = (req.body || {}) as {
+        sessionId?: unknown;
+        message?: unknown;
+        history?: unknown;
+        timezone?: unknown;
       };
 
-      if (!sessionId || !message) {
+      if (typeof sessionId !== 'string' || typeof message !== 'string' || !sessionId || !message.trim()) {
         res.status(400).json({ error: 'Session ID and message are required' });
         return;
       }
@@ -197,7 +235,7 @@ router.post(
         console.warn('[WriteMindly] Crisis message detected; returning fixed crisis reply');
         let used = 0;
         try {
-          used = await getDailyRequestsUsed(userId);
+          used = await getDailyRequestsUsed(userId, timezone);
         } catch (usageErr) {
           console.error('[WriteMindly] Could not read daily usage for crisis reply:', usageErr);
         }
@@ -211,28 +249,24 @@ router.post(
         return;
       }
 
-      const dailyRequestsUsed = await getDailyRequestsUsed(userId);
+      // Size cap comes after the crisis check on purpose: a long message that
+      // mentions self-harm gets the crisis reply, not a "too long" error.
+      if (message.length > CHAT_MESSAGE_MAX_CHARS) {
+        res.status(413).json({
+          error: `That message is too long. Please keep it under ${CHAT_MESSAGE_MAX_CHARS} characters.`,
+          maxLength: CHAT_MESSAGE_MAX_CHARS,
+        });
+        return;
+      }
+      const history = trimHistory(rawHistory);
+
+      const dailyRequestsUsed = await getDailyRequestsUsed(userId, timezone);
       let remainingPercent = Math.max(0, 100 - Math.round((dailyRequestsUsed / maxRequests) * 100));
 
       // If no capacity remaining, return static fallback
       if (remainingPercent <= 0) {
-        // Log static placeholder usage in DB (anonymized) to ensure daily limit is recorded
-        await prisma.chatMessage.create({
-          data: {
-            userId,
-            sender: 'USER',
-            message: 'WriteMindly User Message (Limit Exceeded)',
-          },
-        });
-
-        await prisma.chatMessage.create({
-          data: {
-            userId,
-            sender: 'AI',
-            message: 'WriteMindly AI Response (Limit Exceeded)',
-          },
-        });
-
+        // Nothing is written for a rejected request: it costs no model call, so it
+        // is neither counted nor stored.
         res.status(200).json({
           response: DAILY_LIMIT_REPLY,
           crisis: false,

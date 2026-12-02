@@ -661,7 +661,14 @@ router.get(
   async (_req: Request, res: Response) => {
     try {
       const flaggedNotes = await prisma.talkNote.findMany({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
+        // Reported-but-visible notes too: one non-safety report only hides a
+        // note for its reporter, so admins must see it before a second report.
+        where: {
+          OR: [
+            { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
+            { isReported: true, status: TalkStatus.APPROVED },
+          ],
+        },
         include: { room: true },
         orderBy: { createdAt: 'desc' }
       });
