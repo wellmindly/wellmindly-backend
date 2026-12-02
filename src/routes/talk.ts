@@ -398,6 +398,76 @@ router.delete(
 // 2. TalkNotes & Replies Board
 // ==========================================
 
+// GET /me/activity?since=<ISO> - Quiet "someone replied" signal for the caller's own notes.
+// Read-only and anonymous: it returns counts and a timestamp per note, never who replied
+// (no user id, email, nickname or avatar of any replier). Only APPROVED replies by other
+// people on the caller's APPROVED notes count. Queries use the (userId, createdAt) index on
+// TalkNote and the (noteId, status, createdAt) index on TalkReply.
+const ACTIVITY_NOTE_WINDOW = 100; // most recent own notes considered
+const ACTIVITY_MAX_NOTES = 20; // notes returned
+const ACTIVITY_PREVIEW_CHARS = 80;
+const ACTIVITY_MAX_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+
+router.get('/me/activity', authenticateJWT, async (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.sub;
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const floor = new Date(Date.now() - ACTIVITY_MAX_LOOKBACK_MS);
+    let since = floor;
+    if (req.query.since !== undefined) {
+      const raw = typeof req.query.since === 'string' ? req.query.since : '';
+      const parsed = new Date(raw);
+      if (!raw || Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'since must be an ISO date' });
+      }
+      since = parsed < floor ? floor : parsed;
+    }
+
+    const notes = await prisma.talkNote.findMany({
+      where: { userId, status: TalkStatus.APPROVED },
+      orderBy: { createdAt: 'desc' },
+      take: ACTIVITY_NOTE_WINDOW,
+      select: { id: true, roomId: true, content: true, room: { select: { name: true } } },
+    });
+    if (notes.length === 0) return res.status(200).json({ items: [], total: 0 });
+
+    const grouped = await prisma.talkReply.groupBy({
+      by: ['noteId'],
+      where: {
+        noteId: { in: notes.map((n) => n.id) },
+        status: TalkStatus.APPROVED,
+        userId: { not: userId },
+        createdAt: { gt: since },
+      },
+      _count: { _all: true },
+      _max: { createdAt: true },
+    });
+    const byNote = new Map(grouped.map((g) => [g.noteId, g]));
+
+    const items = notes
+      .filter((n) => byNote.has(n.id))
+      .map((n) => {
+        const g = byNote.get(n.id)!;
+        return {
+          noteId: n.id,
+          roomId: n.roomId,
+          roomName: n.room.name,
+          notePreview: Array.from(n.content).slice(0, ACTIVITY_PREVIEW_CHARS).join(''),
+          newReplies: g._count._all,
+          lastReplyAt: g._max.createdAt,
+        };
+      })
+      .sort((a, b) => new Date(b.lastReplyAt as Date).getTime() - new Date(a.lastReplyAt as Date).getTime())
+      .slice(0, ACTIVITY_MAX_NOTES);
+
+    res.status(200).json({ items, total: items.reduce((sum, i) => sum + i.newReplies, 0) });
+  } catch (err) {
+    console.error('Error fetching talk activity:', err);
+    res.status(500).json({ error: 'Failed to fetch activity' });
+  }
+});
+
 // GET /rooms/:roomId/notes - Fetch paginated room notes
 router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Response) => {
   try {
