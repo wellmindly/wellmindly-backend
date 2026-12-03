@@ -60,7 +60,12 @@ router.post('/counselors/invite', async (req: AuthenticatedRequest, res: Respons
       sendError(res, 'ALREADY_ACTIVATED', `${cleanEmail} has already activated a counselor account and is listed in the Counselor Directory.`, 409);
       return;
     }
-    sendError(res, 'USER_EXISTS', `A registered ${existingUser.role.toLowerCase()} account with email '${cleanEmail}' already exists.`, 409);
+    sendError(
+      res,
+      'USER_EXISTS',
+      `${cleanEmail} is already a ${existingUser.role.toLowerCase()} login on WellMindly, so it cannot also be a counselor login. Invite them with a different email (a work address is best).`,
+      409
+    );
     return;
   }
 
@@ -186,7 +191,7 @@ router.delete('/counselors/invitations/:id', async (req: AuthenticatedRequest, r
   const id = String(req.params.id);
   const invitation = await prisma.counselorInvitation.findUnique({ where: { id } });
   if (!invitation) {
-    sendError(res, 'NOT_FOUND', 'Invitation not found. It may already have been revoked.', 404);
+    sendError(res, 'NOT_FOUND', 'This invitation was already revoked. The list has been refreshed.', 404);
     return;
   }
   if (invitation.used) {
