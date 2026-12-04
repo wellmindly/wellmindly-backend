@@ -1,5 +1,6 @@
 import prisma from '../lib/prisma';
 import { env } from '../config/env';
+import { retrySafetyEmail } from '../utils/emailRetry';
 import { sendEmail } from '../utils/mailer';
 import { escapeHtml } from '../utils/escapeHtml';
 
@@ -72,7 +73,7 @@ export async function notifyAutoCrisisFlag(opts: {
       },
     });
 
-    const sent = await sendEmail({
+    const email = {
       to: env.CONTACT_NOTIFY_TO,
       subject: `[TalkMindly crisis flag] post ${opts.postId}`,
       html: wrap('TalkMindly post flagged', [
@@ -80,8 +81,19 @@ export async function notifyAutoCrisisFlag(opts: {
         `<strong>Time:</strong> ${escapeHtml(flaggedAt.toISOString())} (UTC)`,
         'Flagged by automated crisis detection.',
       ]),
-    });
-    if (!sent) console.warn(`[talkEscalation] crisis flag email for post ${opts.postId} was not delivered`);
+    };
+    let sent = false;
+    try {
+      sent = await sendEmail(email);
+    } catch {
+      sent = false;
+    }
+    if (!sent) {
+      // The audit row above stops any later attempt, so retry here instead of
+      // letting one failed send be final.
+      console.warn(`[talkEscalation] crisis flag email for post ${opts.postId} was not delivered; retrying`);
+      retrySafetyEmail(email, `TalkMindly crisis flag ${opts.postId}`);
+    }
   } catch (err) {
     console.error('[talkEscalation] auto crisis notification failed:', err instanceof Error ? err.message : 'unknown error');
   }
