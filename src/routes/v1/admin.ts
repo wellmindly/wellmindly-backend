@@ -16,6 +16,7 @@ import {
   issueCounselorInvitation,
   normalizeEmail,
   REQUESTED_DOCS,
+  removeFromPipeline,
   sendDocsRequestEmail,
 } from '../../services/counselorPipeline';
 
@@ -283,6 +284,9 @@ router.delete('/counselors/:id', async (req: AuthenticatedRequest, res: Response
   }
   const email = profile.user.email;
   await anonymiseCounselor({ id: profile.user.id, email }, profile.id);
+  // Their application form rows (name, phone, message) must go too, or they would
+  // reappear under Counselor Applications once the account no longer matches.
+  await removeFromPipeline(email);
 
   logAuditEvent({
     actorId: req.user?.sub || null,

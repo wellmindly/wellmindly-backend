@@ -20,6 +20,7 @@ describe('Admin removes a counselor from the Directory', () => {
       include: { counselorProfile: true },
     });
     userId = u.id;
+    await prisma.counselorOnboarding.create({ data: { name: 'Dir Ectory', email, phone: '123', credentials: 'M.A.', experience: 'x', message: 'y' } });
     profileId = u.counselorProfile!.id;
   });
 
@@ -41,6 +42,7 @@ describe('Admin removes a counselor from the Directory', () => {
     expect(del.status).toBe(200);
     expect(await inDirectory()).toBe(false);
     expect(await prisma.user.count({ where: { email } })).toBe(0);
+    expect(await prisma.counselorOnboarding.count({ where: { email } })).toBe(0);
 
     const again = await request(app).delete(`/api/v1/admin/counselors/${profileId}`).set(auth);
     expect(again.status).toBe(404);
