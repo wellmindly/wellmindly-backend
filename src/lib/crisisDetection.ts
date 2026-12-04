@@ -193,14 +193,17 @@ export function normalizeForCrisis(input: string): string[] {
   return Array.from(new Set([base, collapse1, collapse2]));
 }
 
-const MAX_SCAN_LENGTH = 20000;
+/**
+ * Text is scanned in windows of this size, so no single regex run sees more
+ * than this much. Windows overlap so a phrase that straddles a boundary is
+ * still seen whole. The whole message is always scanned: a crisis phrase at
+ * the end of a long message must not be missed.
+ */
+const SCAN_WINDOW = 20000;
+const SCAN_OVERLAP = 500;
 
-export function detectCrisis(input: unknown): CrisisResult {
-  if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
-  const text = input.length > MAX_SCAN_LENGTH ? input.slice(0, MAX_SCAN_LENGTH) : input;
-
+function scanWindow(text: string, matches: Set<string>): void {
   const variants = normalizeForCrisis(text);
-  const matches = new Set<string>();
 
   LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
     if (re.test(text) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
@@ -219,6 +222,20 @@ export function detectCrisis(input: unknown): CrisisResult {
       for (const rule of COMPACT_RULES) {
         if (rule.re.test(joined)) matches.add(rule.id);
       }
+    }
+  }
+}
+
+export function detectCrisis(input: unknown): CrisisResult {
+  if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
+
+  const matches = new Set<string>();
+  if (input.length <= SCAN_WINDOW) {
+    scanWindow(input, matches);
+  } else {
+    for (let start = 0; start < input.length; start += SCAN_WINDOW - SCAN_OVERLAP) {
+      scanWindow(input.slice(start, start + SCAN_WINDOW), matches);
+      if (start + SCAN_WINDOW >= input.length) break;
     }
   }
 
