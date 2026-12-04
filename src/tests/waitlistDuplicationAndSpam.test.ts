@@ -6,6 +6,10 @@ import { resetRateLimitStoresForTesting } from '../middleware/waitlistProtection
 import { waitlistMetrics } from '../utils/waitlistLogger';
 import { analyzeSubscribers } from '../utils/subscriberAuditor';
 import { classifySubscriber } from '../utils/subscriberClassifier';
+import { issueFormToken, resetFormTokensForTesting } from '../utils/formToken';
+
+// A token issued 5 seconds ago: old enough to pass the minimum fill time.
+const validFormToken = () => issueFormToken(Date.now() - 5000);
 
 // In-memory contact request store to simulate PostgreSQL database behavior
 let mockDbContactRequests: any[] = [];
@@ -102,6 +106,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
   beforeEach(() => {
     mockDbContactRequests = [];
     resetRateLimitStoresForTesting();
+    resetFormTokensForTesting();
     waitlistMetrics.resetForTesting();
     vi.clearAllMocks();
   });
@@ -116,6 +121,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Requested newsletter notification when human coaching opens up to all students.',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res.status).toBe(201);
@@ -142,6 +148,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Requested newsletter notification.',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res.status).toBe(400);
@@ -162,6 +169,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Please let me know.',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
       expect(res1.status).toBe(201);
       expect(mockDbContactRequests).toHaveLength(1);
@@ -175,6 +183,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Please let me know.',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res2.status).toBe(200);
@@ -193,6 +202,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Updates please',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       // Submission 2 in UPPERCASE and mixed whitespace
@@ -204,6 +214,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Updates please',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res2.status).toBe(200);
@@ -222,6 +233,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
             subject: 'Waitlist: Human Counselling for All Students',
             message: 'Concurrent submit test',
             _t: Date.now() - 3000,
+          formToken: validFormToken(),
           })
       );
 
@@ -286,6 +298,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
             subject: 'Waitlist: Human Counselling for All Students',
             message: 'Repeated spam attempts',
             _t: Date.now() - 3000,
+          formToken: validFormToken(),
           });
       }
 
@@ -298,6 +311,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Repeated spam attempts',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res6.status).toBe(429);
@@ -317,6 +331,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Sign me up',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       const pendingRecord = mockDbContactRequests[0];
@@ -395,6 +410,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
         .send({
           email: 'pending.resend@college.edu',
           subject: 'Waitlist: Human Counselling for All Students',
+          formToken: validFormToken(),
         });
 
       expect(res.status).toBe(200);
@@ -418,6 +434,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Sign me up please',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       // Subscription should still be safely created in DB
@@ -441,6 +458,7 @@ describe('Waitlist & Newsletter Abuse, Spam, and Duplicate Prevention Test Suite
           subject: 'Waitlist: Human Counselling for All Students',
           message: 'Sign me up please',
           _t: Date.now() - 3000,
+          formToken: validFormToken(),
         });
 
       expect(res.status).toBe(500);

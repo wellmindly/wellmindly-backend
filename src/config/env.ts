@@ -78,6 +78,13 @@ const envSchema = z.object({
   WAITLIST_RATE_LIMIT_IP_MAX: z.coerce.number().default(50), // campus NAT friendly
   WAITLIST_RATE_LIMIT_EMAIL_MAX: z.coerce.number().default(5), // per normalized email
   CAPTCHA_SECRET_KEY: z.string().optional(),
+  // Newsletter signups must carry a signed form token from GET /api/contacts/form-token.
+  // Set to 'false' only as an emergency switch if the signup form breaks.
+  WAITLIST_FORM_TOKEN_REQUIRED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v.toLowerCase() !== 'false'),
   ENABLE_DOUBLE_OPT_IN: z
     .string()
     .optional()
