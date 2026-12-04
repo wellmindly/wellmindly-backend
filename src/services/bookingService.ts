@@ -69,7 +69,16 @@ export async function bookSessionTransaction(params: BookSessionParams) {
       throw new Error(match.reason === 'BLOCKED_BY_COUNSELOR' ? 'SLOT_BLOCKED' : 'SLOT_ALREADY_BOOKED');
     }
 
-    // 2. Concurrency Lock: Atomic check for overlapping active sessions
+    // 2. Serialise bookings per counselor, then check for overlaps. The overlap
+    // check is a plain read under READ COMMITTED, so two concurrent requests
+    // for the same slot could both see it free and both insert. A
+    // transaction-scoped advisory lock keyed on the counselor makes the second
+    // request wait here until the first commits; it then sees the new session
+    // and is refused. Released automatically at commit or rollback. Taken only
+    // after slot generation, which uses the global client (another pool
+    // connection): taking it earlier lets lock waiters hold every connection
+    // the lock holder needs, and all bookings time out.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${counselorId}))`;
 
     const conflictingSession = await tx.counselorSession.findFirst({
       where: {
@@ -187,5 +196,10 @@ export async function bookSessionTransaction(params: BookSessionParams) {
     });
 
     return session;
+  }, {
+    // Concurrent bookings for one counselor queue on the advisory lock above;
+    // give queued requests time to finish instead of failing at the 5 s default.
+    maxWait: 10000,
+    timeout: 20000,
   });
 }
