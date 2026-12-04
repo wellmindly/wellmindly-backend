@@ -194,48 +194,52 @@ export function normalizeForCrisis(input: string): string[] {
 }
 
 /**
- * Text is scanned in windows of this size, so no single regex run sees more
- * than this much. Windows overlap so a phrase that straddles a boundary is
- * still seen whole. The whole message is always scanned: a crisis phrase at
- * the end of a long message must not be missed.
+ * Rules run on windows of at most this many characters, so no single regex run
+ * sees more than before. The whole message is always scanned: a crisis phrase
+ * at the end of a long message must not be missed. Windows are cut from the
+ * NORMALISED text, where padding (runs of spaces, dots, zero-width
+ * characters) has already collapsed, so the overlap only has to cover the
+ * longest phrase a rule can match.
  */
 const SCAN_WINDOW = 20000;
 const SCAN_OVERLAP = 500;
 
-function scanWindow(text: string, matches: Set<string>): void {
-  const variants = normalizeForCrisis(text);
-
-  LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
-    if (re.test(text) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
-  });
-
-  for (const v of variants) {
-    for (const rule of rules) {
-      if (rule.re.test(v)) matches.add(rule.id);
-    }
+function windows(text: string): string[] {
+  if (text.length <= SCAN_WINDOW) return [text];
+  const out: string[] = [];
+  for (let start = 0; start < text.length; start += SCAN_WINDOW - SCAN_OVERLAP) {
+    out.push(text.slice(start, start + SCAN_WINDOW));
+    if (start + SCAN_WINDOW >= text.length) break;
   }
-
-  // Compact check: letters spaced out or dotted. Joined variants only.
-  for (const v of variants) {
-    const joined = joinSpacedLetters(v);
-    if (joined !== v) {
-      for (const rule of COMPACT_RULES) {
-        if (rule.re.test(joined)) matches.add(rule.id);
-      }
-    }
-  }
+  return out;
 }
 
 export function detectCrisis(input: unknown): CrisisResult {
   if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
 
   const matches = new Set<string>();
-  if (input.length <= SCAN_WINDOW) {
-    scanWindow(input, matches);
-  } else {
-    for (let start = 0; start < input.length; start += SCAN_WINDOW - SCAN_OVERLAP) {
-      scanWindow(input.slice(start, start + SCAN_WINDOW), matches);
-      if (start + SCAN_WINDOW >= input.length) break;
+  const rawWindows = windows(input);
+  const variantWindows = normalizeForCrisis(input).flatMap(windows);
+
+  LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
+    if (rawWindows.some((w) => re.test(w)) || variantWindows.some((v) => re.test(v))) {
+      matches.add(`legacy-${i}`);
+    }
+  });
+
+  for (const v of variantWindows) {
+    for (const rule of rules) {
+      if (rule.re.test(v)) matches.add(rule.id);
+    }
+  }
+
+  // Compact check: letters spaced out or dotted. Joined variants only.
+  for (const v of variantWindows) {
+    const joined = joinSpacedLetters(v);
+    if (joined !== v) {
+      for (const rule of COMPACT_RULES) {
+        if (rule.re.test(joined)) matches.add(rule.id);
+      }
     }
   }
 

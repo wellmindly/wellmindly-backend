@@ -195,6 +195,17 @@ describe('detectCrisis: robustness', () => {
     }
   });
 
+  it.each([
+    ['spaces', ' '.repeat(1000)],
+    ['newlines', '\n'.repeat(1000)],
+    ['dots', '.'.repeat(1000)],
+    ['zero-width spaces', '\u200b'.repeat(1000)],
+    ['exclamation marks', '!'.repeat(520)],
+  ])('detects a phrase padded with %s across a window boundary', (_name, pad) => {
+    const text = 'a '.repeat(9500) + 'i want to' + pad + 'die' + ' b'.repeat(3000);
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+
   it('still finds nothing in a long message with no crisis phrase', () => {
     expect(detectCrisis('I am so stressed about exams. '.repeat(3000)).isCrisis).toBe(false);
   });
