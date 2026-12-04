@@ -182,6 +182,41 @@ describe('detectCrisis: robustness', () => {
     expect(Date.now() - start).toBeLessThan(2000);
   });
 
+  it('detects a crisis phrase at the end of a very long message', () => {
+    const filler = 'I am so stressed about exams. '.repeat(800); // 24,000 chars
+    expect(detectCrisis(filler + 'I want to kill myself').isCrisis).toBe(true);
+    expect(detectCrisis(filler + filler + filler + 'kms').isCrisis).toBe(true);
+  });
+
+  it('detects a phrase that straddles a scan window boundary', () => {
+    for (const pad of [19990, 19995, 19998, 20000, 20003]) {
+      const text = 'x '.repeat(pad / 2).slice(0, pad) + ' i want to kill myself ' + 'y '.repeat(5000);
+      expect(detectCrisis(text).isCrisis, `pad ${pad}`).toBe(true);
+    }
+  });
+
+  it.each([
+    ['spaces', ' '.repeat(1000)],
+    ['newlines', '\n'.repeat(1000)],
+    ['dots', '.'.repeat(1000)],
+    ['zero-width spaces', '\u200b'.repeat(1000)],
+    ['exclamation marks', '!'.repeat(520)],
+  ])('detects a phrase padded with %s across a window boundary', (_name, pad) => {
+    const text = 'a '.repeat(9500) + 'i want to' + pad + 'die' + ' b'.repeat(3000);
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+
+  it('still finds nothing in a long message with no crisis phrase', () => {
+    expect(detectCrisis('I am so stressed about exams. '.repeat(3000)).isCrisis).toBe(false);
+  });
+
+  it('scans a 256 KB message (the chat body limit) in reasonable time', () => {
+    const big = 'I am so stressed about exams. '.repeat(8700) + 'i want to die';
+    const start = Date.now();
+    expect(detectCrisis(big).isCrisis).toBe(true);
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
+
   it('normalises repeated letters without damaging real double letters', () => {
     const variants = normalizeForCrisis('killlll myselffff');
     expect(variants.some((v) => v.includes('kill myself'))).toBe(true);

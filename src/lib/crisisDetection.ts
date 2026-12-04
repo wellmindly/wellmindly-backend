@@ -193,27 +193,48 @@ export function normalizeForCrisis(input: string): string[] {
   return Array.from(new Set([base, collapse1, collapse2]));
 }
 
-const MAX_SCAN_LENGTH = 20000;
+/**
+ * Rules run on windows of at most this many characters, so no single regex run
+ * sees more than before. The whole message is always scanned: a crisis phrase
+ * at the end of a long message must not be missed. Windows are cut from the
+ * NORMALISED text, where padding (runs of spaces, dots, zero-width
+ * characters) has already collapsed, so the overlap only has to cover the
+ * longest phrase a rule can match.
+ */
+const SCAN_WINDOW = 20000;
+const SCAN_OVERLAP = 500;
+
+function windows(text: string): string[] {
+  if (text.length <= SCAN_WINDOW) return [text];
+  const out: string[] = [];
+  for (let start = 0; start < text.length; start += SCAN_WINDOW - SCAN_OVERLAP) {
+    out.push(text.slice(start, start + SCAN_WINDOW));
+    if (start + SCAN_WINDOW >= text.length) break;
+  }
+  return out;
+}
 
 export function detectCrisis(input: unknown): CrisisResult {
   if (typeof input !== 'string' || !input.trim()) return { isCrisis: false, matches: [] };
-  const text = input.length > MAX_SCAN_LENGTH ? input.slice(0, MAX_SCAN_LENGTH) : input;
 
-  const variants = normalizeForCrisis(text);
   const matches = new Set<string>();
+  const rawWindows = windows(input);
+  const variantWindows = normalizeForCrisis(input).flatMap(windows);
 
   LEGACY_CRISIS_PATTERNS.forEach((re, i) => {
-    if (re.test(text) || variants.some((v) => re.test(v))) matches.add(`legacy-${i}`);
+    if (rawWindows.some((w) => re.test(w)) || variantWindows.some((v) => re.test(v))) {
+      matches.add(`legacy-${i}`);
+    }
   });
 
-  for (const v of variants) {
+  for (const v of variantWindows) {
     for (const rule of rules) {
       if (rule.re.test(v)) matches.add(rule.id);
     }
   }
 
   // Compact check: letters spaced out or dotted. Joined variants only.
-  for (const v of variants) {
+  for (const v of variantWindows) {
     const joined = joinSpacedLetters(v);
     if (joined !== v) {
       for (const rule of COMPACT_RULES) {
