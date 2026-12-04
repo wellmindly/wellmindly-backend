@@ -15,8 +15,10 @@ import {
 } from '../middleware/waitlistProtection';
 import { logWaitlistEvent, waitlistMetrics, maskEmail, generateRequestId } from '../utils/waitlistLogger';
 import { classifySubscriber } from '../utils/subscriberClassifier';
+import { issueFormToken } from '../utils/formToken';
+import { NEWSLETTER_AUDIENCES, audienceOf, audienceWhere, parseAudience } from '../services/newsletterAudience';
 import { ensureContactRequestSchema } from '../services/contactSchema';
-import { buildGeneralContactsWhere, buildGeneralContactsSqlWhere } from '../services/contactFilters';
+import { buildGeneralContactsWhere, buildGeneralContactsSqlWhere, isNewsletterSubmission } from '../services/contactFilters';
 import { normalizeAvatarUrl } from './v1/counselors';
 import {
   buildCounselorPipeline,
@@ -42,6 +44,7 @@ const generalContactSchema = z.object({
   captchaToken: z.string().optional(),
   hp_confirm: z.string().optional(),
   _t: z.union([z.string(), z.number()]).optional(),
+  formToken: z.string().optional(),
 });
 
 // Optional phone: digits plus the usual separators, 7-15 digits in total
@@ -78,6 +81,15 @@ const counselorContactSchema = z.object({
 
 // --- Public Endpoints ---
 
+/**
+ * GET /api/contacts/form-token
+ * Signed single-use token the newsletter form must send back (see utils/formToken.ts).
+ */
+router.get('/form-token', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ token: issueFormToken() });
+});
+
 router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: Response) => {
   const requestId = (req as any).requestId || generateRequestId();
   const clientIp = getClientIp(req);
@@ -87,11 +99,7 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
     const data = generalContactSchema.parse(req.body);
     const normEmail = normalizeEmail(data.email);
 
-    const isNewsletter =
-      data.name === 'Newsletter Subscriber' ||
-      data.name === 'Newsletter Waitlist' ||
-      (data.subject && /waitlist|newsletter/i.test(data.subject)) ||
-      false;
+    const isNewsletter = isNewsletterSubmission(data.name, data.subject);
 
     if (isNewsletter) {
       const campaign = (data.subject || 'Waitlist: Human Counselling for All Students').trim();
@@ -708,7 +716,12 @@ router.get(
       const skip = (page - 1) * limit;
 
       const statusFilter = (req.query.status as string || '').toUpperCase().trim();
-      const whereClause = buildGeneralContactsWhere(type, statusFilter);
+      const audience = type === 'newsletter' ? parseAudience(req.query.audience) : null;
+      const now = new Date();
+      let whereClause = buildGeneralContactsWhere(type, statusFilter);
+      if (audience) {
+        whereClause = { AND: [whereClause, audienceWhere(audience, now)] };
+      }
 
       await ensureContactRequestSchema();
 
@@ -728,6 +741,13 @@ router.get(
       } catch (prismaQueryError: any) {
         console.error('Prisma findMany query failed in GET /contacts/general, using raw SQL query fallback:', prismaQueryError?.message);
 
+        // The fallback cannot tell confirmed from unconfirmed rows. Failing is
+        // safer than handing an "audience" export rows that never confirmed.
+        if (audience) {
+          res.status(503).json({ error: 'Subscriber status is unavailable right now. Try again shortly.' });
+          return;
+        }
+
         const sqlWhere = buildGeneralContactsSqlWhere(type);
 
         const rawRows = await prisma.$queryRawUnsafe<any[]>(`
@@ -746,6 +766,10 @@ router.get(
           status: 'VERIFIED',
         }));
         total = countRes[0]?.count || contacts.length;
+      }
+
+      if (type === 'newsletter') {
+        contacts = contacts.map((c) => ({ ...c, audience: audienceOf(c, now) }));
       }
 
       res.status(200).json({ contacts, total, page, limit });
@@ -848,128 +872,127 @@ router.post(
   }
 );
 
+const DEFAULT_CAMPAIGN = 'Waitlist: Human Counselling for All Students';
+
+async function loadNewsletterRecords(): Promise<any[]> {
+  try {
+    return await prisma.contactRequest.findMany({
+      where: buildGeneralContactsWhere('newsletter', ''),
+      orderBy: { createdAt: 'asc' },
+    });
+  } catch {
+    return prisma.$queryRawUnsafe<any[]>(`
+      SELECT * FROM "ContactRequest"
+      WHERE "name" IN ('Newsletter Subscriber', 'Newsletter Waitlist')
+         OR "subject" ILIKE '%waitlist%'
+         OR "subject" ILIKE '%newsletter%'
+      ORDER BY "createdAt" ASC
+    `);
+  }
+}
+
+function toArchiveRow(r: any, norm: string, reasons: string, botScore: number) {
+  return {
+    originalId: r.id,
+    name: r.name || 'Newsletter Subscriber',
+    email: r.email,
+    normalizedEmail: norm,
+    subject: r.subject || DEFAULT_CAMPAIGN,
+    message: r.message || '',
+    classificationReasons: reasons,
+    botScore,
+    originalCreatedAt: r.createdAt ? new Date(r.createdAt) : new Date(),
+  };
+}
+
+/** Copies rows into ArchivedFakeContactRequest, then removes them from ContactRequest. */
+async function archiveContactRows(rows: ReturnType<typeof toArchiveRow>[]): Promise<void> {
+  const chunkSize = 100;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const chunk = rows.slice(i, i + chunkSize);
+    await prisma.archivedFakeContactRequest.createMany({ data: chunk });
+    await prisma.contactRequest.deleteMany({ where: { id: { in: chunk.map((c) => c.originalId) } } });
+  }
+}
+
+/**
+ * Archives pattern-matched bot addresses and duplicate rows. Anyone who clicked
+ * the confirmation link is kept whatever their address looks like, and no row's
+ * status is changed: this used to mark every kept row VERIFIED, which erased the
+ * difference between confirmed and never-confirmed signups.
+ */
+async function archiveBotAndDuplicateSignups() {
+  await ensureContactRequestSchema();
+  const records = await loadNewsletterRecords();
+  const now = new Date();
+
+  const counts = new Map<string, number>();
+  for (const r of records) {
+    const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
+    counts.set(norm, (counts.get(norm) || 0) + 1);
+  }
+
+  // Keep the confirmed row of a duplicate group if there is one, otherwise the earliest.
+  const keeperByEmail = new Map<string, any>();
+  for (const r of records) {
+    const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
+    const current = keeperByEmail.get(norm);
+    if (!current || (audienceOf(r, now) === 'confirmed' && audienceOf(current, now) !== 'confirmed')) {
+      keeperByEmail.set(norm, r);
+    }
+  }
+
+  const toArchive: ReturnType<typeof toArchiveRow>[] = [];
+  const keyUpdates: Array<{ id: string; subscriptionKey: string }> = [];
+  let botCount = 0;
+  let duplicateCount = 0;
+
+  for (const r of records) {
+    const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
+    const keeper = keeperByEmail.get(norm);
+    const confirmed = audienceOf(keeper, now) === 'confirmed';
+    const classification = classifySubscriber(r.email, counts.get(norm) || 1);
+
+    if (!confirmed && classification.isFake) {
+      botCount++;
+      toArchive.push(toArchiveRow(r, norm, classification.reasons.join('; '), classification.score));
+    } else if (keeper.id !== r.id) {
+      duplicateCount++;
+      toArchive.push(toArchiveRow(r, norm, 'Duplicate submission consolidated', 0));
+    } else if (!r.subscriptionKey) {
+      const campaign = (r.subject || DEFAULT_CAMPAIGN).trim().toLowerCase();
+      keyUpdates.push({ id: r.id, subscriptionKey: `${norm}::${campaign}` });
+    }
+  }
+
+  await archiveContactRows(toArchive);
+  for (const u of keyUpdates) {
+    await prisma.contactRequest.update({ where: { id: u.id }, data: { subscriptionKey: u.subscriptionKey } });
+  }
+
+  try {
+    await prisma.$executeRawUnsafe(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "ContactRequest_subscriptionKey_key" ON "ContactRequest"("subscriptionKey");
+    `);
+  } catch (idxErr) {
+    console.warn('Could not create unique index on subscriptionKey:', idxErr);
+  }
+
+  const retained = records.length - toArchive.length;
+  return { archivedCount: toArchive.length, botCount, duplicateCount, retainedRealCount: retained };
+}
+
 router.post(
   '/general/newsletter/archive-fake-bots',
   authenticateJWT,
   authorizeRoles('ADMIN'),
   async (_req: Request, res: Response) => {
     try {
-      await ensureContactRequestSchema();
-
-      let records: any[] = [];
-      try {
-        records = await prisma.contactRequest.findMany({
-          where: {
-            OR: [
-              { name: { in: ['Newsletter Subscriber', 'Newsletter Waitlist'] } },
-              { subject: { contains: 'waitlist', mode: 'insensitive' } },
-              { subject: { contains: 'newsletter', mode: 'insensitive' } },
-            ],
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-      } catch (e) {
-        records = await prisma.$queryRawUnsafe<any[]>(`
-          SELECT * FROM "ContactRequest"
-          WHERE "name" IN ('Newsletter Subscriber', 'Newsletter Waitlist')
-             OR "subject" ILIKE '%waitlist%'
-             OR "subject" ILIKE '%newsletter%'
-          ORDER BY "createdAt" ASC
-        `);
-      }
-
-      const counts = new Map<string, number>();
-      for (const r of records) {
-        const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
-        counts.set(norm, (counts.get(norm) || 0) + 1);
-      }
-
-      const fakeIds: string[] = [];
-      const fakeRecordsToArchive: any[] = [];
-      const seenRealEmails = new Set<string>();
-      const realUpdates: Array<{ id: string; subscriptionKey: string }> = [];
-
-      for (const r of records) {
-        const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
-        const classification = classifySubscriber(r.email, counts.get(norm) || 1);
-
-        if (classification.isFake) {
-          fakeIds.push(r.id);
-          fakeRecordsToArchive.push({
-            originalId: r.id,
-            name: r.name || 'Newsletter Subscriber',
-            email: r.email,
-            normalizedEmail: norm,
-            subject: r.subject || 'Waitlist: Human Counselling for All Students',
-            message: r.message || '',
-            classificationReasons: classification.reasons.join('; '),
-            botScore: classification.score,
-            originalCreatedAt: r.createdAt ? new Date(r.createdAt) : new Date(),
-          });
-        } else {
-          // Real subscriber: keep first (earliest) submission, archive subsequent duplicate submissions
-          if (seenRealEmails.has(norm)) {
-            fakeIds.push(r.id);
-            fakeRecordsToArchive.push({
-              originalId: r.id,
-              name: r.name || 'Newsletter Subscriber',
-              email: r.email,
-              normalizedEmail: norm,
-              subject: r.subject || 'Waitlist: Human Counselling for All Students',
-              message: r.message || '',
-              classificationReasons: 'Duplicate submission consolidated',
-              botScore: 0,
-              originalCreatedAt: r.createdAt ? new Date(r.createdAt) : new Date(),
-            });
-          } else {
-            seenRealEmails.add(norm);
-            const campaign = (r.subject || 'Waitlist: Human Counselling for All Students').trim().toLowerCase();
-            const subKey = `${norm}::${campaign}`;
-            realUpdates.push({ id: r.id, subscriptionKey: subKey });
-          }
-        }
-      }
-
-      if (fakeRecordsToArchive.length > 0) {
-        const chunkSize = 100;
-        for (let i = 0; i < fakeRecordsToArchive.length; i += chunkSize) {
-          const chunk = fakeRecordsToArchive.slice(i, i + chunkSize);
-          await prisma.archivedFakeContactRequest.createMany({
-            data: chunk,
-          });
-        }
-        for (let i = 0; i < fakeIds.length; i += chunkSize) {
-          const chunk = fakeIds.slice(i, i + chunkSize);
-          await prisma.contactRequest.deleteMany({
-            where: { id: { in: chunk } },
-          });
-        }
-      }
-
-      for (const u of realUpdates) {
-        await prisma.contactRequest.update({
-          where: { id: u.id },
-          data: {
-            subscriptionKey: u.subscriptionKey,
-            status: 'VERIFIED',
-          },
-        });
-      }
-
-      try {
-        await prisma.$executeRawUnsafe(`
-          CREATE UNIQUE INDEX IF NOT EXISTS "ContactRequest_subscriptionKey_key" ON "ContactRequest"("subscriptionKey");
-        `);
-      } catch (idxErr) {
-        console.warn('Could not create unique index on subscriptionKey:', idxErr);
-      }
-
-      const retainedRealCount = seenRealEmails.size;
+      const result = await archiveBotAndDuplicateSignups();
       res.status(200).json({
         success: true,
-        archivedCount: fakeIds.length,
-        retainedRealCount,
-        message: `Successfully quarantined ${fakeIds.length} bot submissions. Preserved ${retainedRealCount} real subscribers.`,
+        ...result,
+        message: `Archived ${result.botCount} bot-pattern signups and ${result.duplicateCount} duplicates. ${result.retainedRealCount} rows kept.`,
       });
     } catch (error) {
       console.error('Error archiving fake bot subscribers:', error);
@@ -984,127 +1007,101 @@ router.delete(
   authorizeRoles('ADMIN'),
   async (_req: Request, res: Response) => {
     try {
-      await ensureContactRequestSchema();
-
-      let records: any[] = [];
-      try {
-        records = await prisma.contactRequest.findMany({
-          where: {
-            OR: [
-              { name: { in: ['Newsletter Subscriber', 'Newsletter Waitlist'] } },
-              { subject: { contains: 'waitlist', mode: 'insensitive' } },
-              { subject: { contains: 'newsletter', mode: 'insensitive' } },
-            ],
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-      } catch (e) {
-        records = await prisma.$queryRawUnsafe<any[]>(`
-          SELECT * FROM "ContactRequest"
-          WHERE "name" IN ('Newsletter Subscriber', 'Newsletter Waitlist')
-             OR "subject" ILIKE '%waitlist%'
-             OR "subject" ILIKE '%newsletter%'
-          ORDER BY "createdAt" ASC
-        `);
-      }
-
-      const counts = new Map<string, number>();
-      for (const r of records) {
-        const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
-        counts.set(norm, (counts.get(norm) || 0) + 1);
-      }
-
-      const fakeIds: string[] = [];
-      const fakeRecordsToArchive: any[] = [];
-      const seenRealEmails = new Set<string>();
-      const realUpdates: Array<{ id: string; subscriptionKey: string }> = [];
-
-      for (const r of records) {
-        const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
-        const classification = classifySubscriber(r.email, counts.get(norm) || 1);
-
-        if (classification.isFake) {
-          fakeIds.push(r.id);
-          fakeRecordsToArchive.push({
-            originalId: r.id,
-            name: r.name || 'Newsletter Subscriber',
-            email: r.email,
-            normalizedEmail: norm,
-            subject: r.subject || 'Waitlist: Human Counselling for All Students',
-            message: r.message || '',
-            classificationReasons: classification.reasons.join('; '),
-            botScore: classification.score,
-            originalCreatedAt: r.createdAt ? new Date(r.createdAt) : new Date(),
-          });
-        } else {
-          if (seenRealEmails.has(norm)) {
-            fakeIds.push(r.id);
-            fakeRecordsToArchive.push({
-              originalId: r.id,
-              name: r.name || 'Newsletter Subscriber',
-              email: r.email,
-              normalizedEmail: norm,
-              subject: r.subject || 'Waitlist: Human Counselling for All Students',
-              message: r.message || '',
-              classificationReasons: 'Duplicate submission consolidated',
-              botScore: 0,
-              originalCreatedAt: r.createdAt ? new Date(r.createdAt) : new Date(),
-            });
-          } else {
-            seenRealEmails.add(norm);
-            const campaign = (r.subject || 'Waitlist: Human Counselling for All Students').trim().toLowerCase();
-            const subKey = `${norm}::${campaign}`;
-            realUpdates.push({ id: r.id, subscriptionKey: subKey });
-          }
-        }
-      }
-
-      if (fakeRecordsToArchive.length > 0) {
-        const chunkSize = 100;
-        for (let i = 0; i < fakeRecordsToArchive.length; i += chunkSize) {
-          const chunk = fakeRecordsToArchive.slice(i, i + chunkSize);
-          await prisma.archivedFakeContactRequest.createMany({
-            data: chunk,
-          });
-        }
-        for (let i = 0; i < fakeIds.length; i += chunkSize) {
-          const chunk = fakeIds.slice(i, i + chunkSize);
-          await prisma.contactRequest.deleteMany({
-            where: { id: { in: chunk } },
-          });
-        }
-      }
-
-      for (const u of realUpdates) {
-        await prisma.contactRequest.update({
-          where: { id: u.id },
-          data: {
-            subscriptionKey: u.subscriptionKey,
-            status: 'VERIFIED',
-          },
-        });
-      }
-
-      try {
-        await prisma.$executeRawUnsafe(`
-          CREATE UNIQUE INDEX IF NOT EXISTS "ContactRequest_subscriptionKey_key" ON "ContactRequest"("subscriptionKey");
-        `);
-      } catch (idxErr) {
-        console.warn('Could not create unique index on subscriptionKey:', idxErr);
-      }
-
-      const retainedRealCount = seenRealEmails.size;
-
+      const result = await archiveBotAndDuplicateSignups();
       res.status(200).json({
         success: true,
-        count: fakeIds.length,
-        archivedCount: fakeIds.length,
-        retainedRealCount,
-        message: `Successfully quarantined ${fakeIds.length} bot submissions. Preserved ${retainedRealCount} real subscribers.`,
+        count: result.archivedCount,
+        ...result,
+        message: `Archived ${result.botCount} bot-pattern signups and ${result.duplicateCount} duplicates. ${result.retainedRealCount} rows kept.`,
       });
     } catch (error) {
       console.error('Error purging newsletter subscribers:', error);
       res.status(500).json({ error: 'Failed to purge subscribers' });
+    }
+  }
+);
+
+/**
+ * GET /api/contacts/general/newsletter/summary
+ * Counts per audience (see services/newsletterAudience.ts) for the admin console.
+ */
+router.get(
+  '/general/newsletter/summary',
+  authenticateJWT,
+  authorizeRoles('ADMIN'),
+  async (_req: Request, res: Response) => {
+    try {
+      await ensureContactRequestSchema();
+      const now = new Date();
+      const base = buildGeneralContactsWhere('newsletter', '');
+      const [total, ...audienceCounts] = await Promise.all([
+        prisma.contactRequest.count({ where: base }),
+        ...NEWSLETTER_AUDIENCES.map((a) =>
+          prisma.contactRequest.count({ where: { AND: [base, audienceWhere(a, now)] } })
+        ),
+      ]);
+      const counts = Object.fromEntries(NEWSLETTER_AUDIENCES.map((a, i) => [a, audienceCounts[i]]));
+      res.status(200).json({ total, counts });
+    } catch (error) {
+      console.error('Error summarising newsletter audience:', error);
+      res.status(500).json({ error: 'Failed to summarise newsletter subscribers' });
+    }
+  }
+);
+
+/**
+ * POST /api/contacts/general/newsletter/archive-unconfirmed  { scope: 'expired' | 'legacy' }
+ * Moves never-confirmed signups to the archive table (not a hard delete).
+ * 'expired': the confirmation link was sent and expired unclicked.
+ * 'legacy':  marked VERIFIED but never clicked a link (consent unknown).
+ */
+router.post(
+  '/general/newsletter/archive-unconfirmed',
+  authenticateJWT,
+  authorizeRoles('ADMIN'),
+  async (req: Request, res: Response) => {
+    const scope = parseAudience(req.body?.scope);
+    if (scope !== 'expired' && scope !== 'legacy') {
+      res.status(400).json({ error: "scope must be 'expired' or 'legacy'" });
+      return;
+    }
+    try {
+      await ensureContactRequestSchema();
+      const rows = await prisma.contactRequest.findMany({
+        where: { AND: [buildGeneralContactsWhere('newsletter', ''), audienceWhere(scope)] },
+      });
+      const reason =
+        scope === 'expired'
+          ? 'Never confirmed: confirmation link expired unclicked'
+          : 'Never confirmed: added before or without double opt-in';
+      await archiveContactRows(
+        rows.map((r: any) => {
+          const norm = (r.normalizedEmail || r.email || '').trim().toLowerCase();
+          return toArchiveRow(r, norm, reason, classifySubscriber(r.email).score);
+        })
+      );
+
+      await prisma.auditLog
+        .create({
+          data: {
+            action: 'NEWSLETTER_UNCONFIRMED_ARCHIVED',
+            targetEntity: 'ContactRequest',
+            targetId: scope,
+            actorId: req.user?.sub || null,
+            details: { scope, archivedCount: rows.length, timestamp: new Date().toISOString() },
+          },
+        })
+        .catch(() => {});
+
+      res.status(200).json({
+        success: true,
+        scope,
+        archivedCount: rows.length,
+        message: `Archived ${rows.length} never-confirmed signup${rows.length === 1 ? '' : 's'}.`,
+      });
+    } catch (error) {
+      console.error('Error archiving unconfirmed subscribers:', error);
+      res.status(500).json({ error: 'Failed to archive unconfirmed subscribers' });
     }
   }
 );

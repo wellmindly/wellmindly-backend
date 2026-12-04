@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { env } from '../config/env';
 import { logWaitlistEvent, generateRequestId } from '../utils/waitlistLogger';
+import { checkFormToken } from '../utils/formToken';
+import { isNewsletterSubmission } from '../services/contactFilters';
 
 interface RateLimitBucket {
   count: number;
@@ -127,7 +129,32 @@ export async function waitlistProtectionMiddleware(
     }
   }
 
-  // 3. Optional CAPTCHA Verification (Turnstile / reCAPTCHA) if secret key configured
+  // 3. Signed form token (newsletter signups and verification resends only).
+  // Support inquiries are left out on purpose: silently dropping a real person's
+  // message is worse than a spam inquiry.
+  const needsFormToken =
+    env.WAITLIST_FORM_TOKEN_REQUIRED &&
+    (req.path === '/resend-verification' || isNewsletterSubmission(req.body?.name, req.body?.subject));
+  if (needsFormToken) {
+    const tokenResult = checkFormToken(req.body?.formToken, now);
+    if (tokenResult !== 'ok') {
+      logWaitlistEvent('BOT_BLOCKED_FORM_TOKEN', {
+        requestId,
+        ip: clientIp,
+        email: normEmail,
+        campaign,
+        reason: `Form token ${tokenResult}`,
+      });
+      // Same generic success as the honeypot, so scripts learn nothing.
+      res.status(200).json({
+        success: true,
+        message: 'Thank you for your interest! Please check your email to confirm your subscription.',
+      });
+      return;
+    }
+  }
+
+  // 4. Optional CAPTCHA Verification (Turnstile / reCAPTCHA) if secret key configured
   if (env.CAPTCHA_SECRET_KEY && req.body?.captchaToken) {
     try {
       const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
@@ -156,7 +183,7 @@ export async function waitlistProtectionMiddleware(
     }
   }
 
-  // 4. IP-based Rate Limiting (Campus NAT-friendly window)
+  // 5. IP-based Rate Limiting (Campus NAT-friendly window)
   let ipBucket = ipRateLimitStore.get(clientIp);
   if (!ipBucket || ipBucket.resetAt <= now) {
     ipBucket = { count: 1, resetAt: now + windowMs };
@@ -182,7 +209,7 @@ export async function waitlistProtectionMiddleware(
     return;
   }
 
-  // 5. Normalized Email-based Rate Limiting (Protects specific addresses from being spammed)
+  // 6. Normalized Email-based Rate Limiting (Protects specific addresses from being spammed)
   if (normEmail) {
     let emailBucket = emailRateLimitStore.get(normEmail);
     if (!emailBucket || emailBucket.resetAt <= now) {

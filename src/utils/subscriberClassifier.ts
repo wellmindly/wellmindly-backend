@@ -15,6 +15,15 @@ const DISPOSABLE_DOMAINS = new Set([
   'dropmail.me', 'getnada.com', 'inboxkitten.com', 'tempmailo.com'
 ]);
 
+// Free webmail providers: anyone can open an address, so the domain says nothing about the person.
+const FREE_WEBMAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.de', 'yahoo.co.uk', 'yahoo.co.in', 'ymail.com',
+  'hotmail.com', 'hotmail.de', 'outlook.com', 'outlook.de', 'live.com', 'msn.com', 'aol.com', 'aol.de',
+  'icloud.com', 'me.com', 'mail.ru', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'web.de',
+  't-online.de', 'freenet.de', 'arcor.de', 'mail.com', 'yandex.ru', 'yandex.com', 'proton.me',
+  'protonmail.com', 'rediffmail.com', 'zoho.com',
+]);
+
 // Common human first names to guard against false positives in syllabic/character checks
 const COMMON_FIRST_NAMES = new Set([
   'melisa', 'melissa', 'marilyn', 'pauline', 'verma', 'john', 'cynthia', 'vanessa', 'andreas',
@@ -162,15 +171,9 @@ export function classifySubscriber(email: string, submissionCount: number = 1): 
     domain.endsWith('.ac.uk') ||
     domain.endsWith('.org');
 
-  const isCustomOrRegionalDomain = ![
-    'gmail.com',
-    'yahoo.com',
-    'hotmail.com',
-    'outlook.com',
-    'aol.com',
-    'icloud.com',
-    'mail.ru',
-  ].includes(domain);
+  // Free webmail is not evidence of a real person: subscription-bombing bots
+  // mostly submit gmx/web.de/aol addresses, so these get no domain discount.
+  const isCustomOrRegionalDomain = !FREE_WEBMAIL_DOMAINS.has(domain);
 
   const isHumanNameFormat = /^[a-z]{2,15}[._-][a-z]{2,20}(\d{2,4})?$/.test(localPart);
 

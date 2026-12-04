@@ -1,5 +1,11 @@
 const NEWSLETTER_NAMES = ['Newsletter Subscriber', 'Newsletter Waitlist'];
 
+/** True when a /contacts/general submission is a newsletter or waitlist signup. */
+export function isNewsletterSubmission(name: unknown, subject: unknown): boolean {
+  if (typeof name === 'string' && NEWSLETTER_NAMES.includes(name)) return true;
+  return typeof subject === 'string' && /waitlist|newsletter/i.test(subject);
+}
+
 export type GeneralContactType = 'newsletter' | 'inquiries' | '';
 
 /**

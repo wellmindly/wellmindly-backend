@@ -8,6 +8,7 @@ export type WaitlistEventType =
   | 'BOT_BLOCKED_HONEYPOT'
   | 'BOT_BLOCKED_TIMING'
   | 'BOT_BLOCKED_CHALLENGE'
+  | 'BOT_BLOCKED_FORM_TOKEN'
   | 'VERIFICATION_EMAIL_SENT'
   | 'VERIFICATION_EMAIL_FAILED'
   | 'VERIFICATION_SUCCESS'
@@ -56,6 +57,7 @@ class WaitlistMetrics {
       case 'BOT_BLOCKED_HONEYPOT':
       case 'BOT_BLOCKED_TIMING':
       case 'BOT_BLOCKED_CHALLENGE':
+      case 'BOT_BLOCKED_FORM_TOKEN':
         this.botRejections++;
         break;
       case 'RATE_LIMIT_EXCEEDED':
