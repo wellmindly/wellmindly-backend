@@ -744,7 +744,7 @@ const deleteOtpStore = new OtpStore();
  * students rely on (session history, feedback) stay attached to an anonymous
  * "Deleted Counselor".
  */
-async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
+export async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
   const now = new Date();
   const upcomingWhere = {
     counselorId: profileId,

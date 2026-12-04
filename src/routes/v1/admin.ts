@@ -8,6 +8,7 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { normalizeAvatarUrl } from './counselors';
 import { parsePagination } from '../../utils/pagination';
+import { anonymiseCounselor } from '../auth';
 import { parseSearch, matchAllWords } from '../../utils/search';
 import {
   closeInvitationFor,
@@ -261,6 +262,38 @@ router.get('/counselors', async (req: AuthenticatedRequest, res: Response) => {
   }));
 
   sendSuccess(res, formattedCounselors, 200, { page, limit, total, totalPages: Math.ceil(total / limit) });
+});
+
+/**
+ * DELETE /api/v1/admin/counselors/:id
+ * Remove a counselor from the Directory. Same routine as a counselor deleting their
+ * own account: personal data erased, sign-in disabled, upcoming sessions cancelled
+ * (students are emailed), session history kept under "Deleted Counselor", and the
+ * email freed so it can be invited again.
+ */
+router.delete('/counselors/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const profile = await prisma.counselorProfile.findUnique({
+    where: { id },
+    include: { user: { select: { id: true, email: true, deletedAt: true } } },
+  });
+  if (!profile || profile.deletedAt || profile.user.deletedAt) {
+    sendError(res, 'NOT_FOUND', 'This counselor was already removed. The list has been refreshed.', 404);
+    return;
+  }
+  const email = profile.user.email;
+  await anonymiseCounselor({ id: profile.user.id, email }, profile.id);
+
+  logAuditEvent({
+    actorId: req.user?.sub || null,
+    action: 'REMOVE_COUNSELOR_BY_ADMIN',
+    targetEntity: 'CounselorProfile',
+    targetId: id,
+    ipAddress: typeof req.ip === 'string' ? req.ip : null,
+    details: { email },
+  });
+
+  sendSuccess(res, { message: `${email} was removed from the Counselor Directory and can no longer sign in.` });
 });
 
 /**
