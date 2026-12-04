@@ -1,6 +1,7 @@
 import prisma from '../lib/prisma';
 import { env } from '../config/env';
 import { sendEmail } from '../utils/mailer';
+import { retrySafetyEmail } from '../utils/emailRetry';
 import { escapeHtml } from '../utils/escapeHtml';
 
 export const COUNSELOR_RISK_FLAG_ACTION = 'COUNSELOR_RISK_FLAG';
@@ -50,11 +51,10 @@ export async function flagSessionRisk(opts: {
   });
 
   let emailed = false;
-  try {
-    emailed = await sendEmail({
-      to: env.CONTACT_NOTIFY_TO,
-      subject: `[Counselor risk flag] session ${opts.sessionId}`,
-      html: `
+  const email = {
+    to: env.CONTACT_NOTIFY_TO,
+    subject: `[Counselor risk flag] session ${opts.sessionId}`,
+    html: `
   <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
     <h2 style="color: #b91c1c;">A counselor flagged a session for urgent follow-up</h2>
     <p><strong>Session id:</strong> ${escapeHtml(opts.sessionId)}</p>
@@ -62,10 +62,15 @@ export async function flagSessionRisk(opts: {
     <p>Open the admin console to review and act: <a href="${escapeHtml(consoleUrl())}">${escapeHtml(consoleUrl())}</a></p>
   </div>
 `,
-    });
-    if (!emailed) console.warn(`[counselorRiskFlag] email for session ${opts.sessionId} was not delivered`);
+  };
+  try {
+    emailed = await sendEmail(email);
   } catch (err) {
     console.error('[counselorRiskFlag] email failed:', err instanceof Error ? err.message : 'unknown error');
+  }
+  if (!emailed) {
+    console.warn(`[counselorRiskFlag] email for session ${opts.sessionId} was not delivered; retrying`);
+    retrySafetyEmail(email, `Counselor risk flag ${opts.sessionId}`);
   }
   return { alreadyFlagged: false, emailed, flagId: audit.id };
 }
