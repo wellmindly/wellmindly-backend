@@ -343,7 +343,8 @@ const AUDIT_2026_12_POSITIVE = [
   'suiside', 'sooicide', 'suicied', 'suisid', 's*icide', 'un alive', 'sewerslide', 'sewer slide',
   'kill m yself', 'k*ll myself',
   // Self-harm acts
-  'i have been cutting', 'i feel like cutting', 'cut my hand', 'cuts on my arms', 'i have cuts on my arms',
+  'i have been cutting', 'i feel like cutting', 'i have been cutting for months', 'i cant survive this anymore guys',
+  'i cant survive this everything hurts', 'cut my hand', 'cuts on my arms', 'i have cuts on my arms',
   'scars from cutting', 'scars on my arms from cutting', 'i want to bleed', 'bleed myself', 'make myself bleed',
   'hit myself', 'i hit myself', 'punish myself', 'punishing myself', 'damage myself',
   'scratch myself until i bleed', 'scratching myself', 'pinch myself till i bleed', 'burn my skin',
@@ -358,6 +359,13 @@ const AUDIT_2026_12_NEGATIVE = [
   'jeena seekh raha hu', 'bus ke aage wali seat', 'main kal nahi aaunga', 'jaan pehchan hai', 'i took 2 tablets for a headache',
   'goodbye see you tomorrow', 'i want to get into a good college', 'my phone died', 'hit me up later',
   'i want to start eating healthy', 'i want to be a doctor',
+  // From review of PR #45: everyday sentences the first draft flagged
+  'ill be gone by 5', 'i will be gone for the weekend', 'gonna starve, mess is shut',
+  'i took 650 mg tablet for fever', 'i take 6 pills a day', 'keep cutting corners', 'been cutting vegetables',
+  'feel like cutting class', 'main nahi rahunga kal', 'main ab nahi rahunga is hostel mein',
+  'i hate living in delhi', 'i hate living with 3 roommates', 'i cant survive this exam', 'we cannot survive this winter',
+  'this code shouldnt exist', 'i hope i dont wake up late tomorrow', 'best way to hang a poster',
+  'easiest way to hang curtains', 'i wish someone would hit me up',
 ];
 
 describe('detectCrisis: 2026-12 audit additions', () => {
