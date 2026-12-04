@@ -26,7 +26,7 @@ export const EMAIL_RETRY_DELAYS_MS = [10_000, 60_000, 300_000];
 
 function scheduleRetry(item: QueuedEmail): void {
   if (item.attempts >= EMAIL_RETRY_DELAYS_MS.length) {
-    console.error(`[EmailQueue Error] Gave up on '${item.options.subject}' to ${redactEmail(item.options.to)} after ${item.attempts + 1} attempts`);
+    console.error(`[EmailQueue Error] Gave up on an email to ${redactEmail(item.options.to)} after ${item.attempts + 1} attempts`);
     return;
   }
   const delay = EMAIL_RETRY_DELAYS_MS[item.attempts];
