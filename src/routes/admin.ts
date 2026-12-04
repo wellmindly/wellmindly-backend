@@ -238,7 +238,8 @@ router.get(
 
 /**
  * GET /api/admin/students/:id
- * Retrieves detailed student profile: checkins, chat messages, quiz results.
+ * Student profile for the admin view: check-ins and quiz results (labels only).
+ * No chat text and no raw quiz answers (see dataExposure.test.ts).
  */
 router.get(
   '/students/:id',
@@ -263,9 +264,7 @@ router.get(
           dailyCheckins: {
             orderBy: { createdAt: 'desc' },
           },
-          chatMessages: {
-            orderBy: { createdAt: 'asc' },
-          },
+          // No chatMessages: raw WriteMindly text never goes to admin views.
           quizResults: {
             include: {
               quiz: {
@@ -287,7 +286,18 @@ router.get(
         return;
       }
 
-      res.status(200).json({ student });
+      // Only the classification label: the stored blob also holds the raw
+      // answers and AI feedback, which are served (and access-logged) by
+      // GET /quiz-results/:id.
+      const safeStudent = {
+        ...student,
+        quizResults: student.quizResults.map((r) => ({
+          ...r,
+          classification: parseStoredClassification(r.classification).classification,
+        })),
+      };
+
+      res.status(200).json({ student: safeStudent });
     } catch (error) {
       console.error('Error fetching student details:', error);
       res.status(500).json({ error: 'Failed to fetch student details' });
