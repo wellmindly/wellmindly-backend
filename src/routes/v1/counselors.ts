@@ -73,7 +73,7 @@ router.post('/setup-upload', async (req: Request, res: Response) => {
   try {
     const { token } = req.body || {};
 
-    if (!token) {
+    if (!token || typeof token !== 'string') {
       sendError(res, 'INVALID_INPUT', 'Invitation token is required', 400);
       return;
     }
@@ -122,7 +122,7 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     avatarUrl?: string;
   };
 
-  if (!token || !password || !credentials) {
+  if (!token || typeof token !== 'string' || !password || !credentials) {
     sendError(res, 'INVALID_INPUT', 'Token, password, and credentials are required', 400);
     return;
   }
@@ -480,7 +480,14 @@ router.get('/assets/:folder/:filename', async (req: Request, res: Response) => {
     const safeFolder = String(rawFolder || 'avatars').replace(/[^a-zA-Z0-9_-]/g, '');
     
     // Support URL-encoded names, spaces converted to underscores, and raw spaces
-    const decodedFilename = decodeURIComponent(String(rawFilename || ''));
+    // Express has already decoded the param once; a second decode of a name
+    // that still holds a bare '%' (e.g. "%25" -> "%") threw URIError and gave 500.
+    let decodedFilename = String(rawFilename || '');
+    try {
+      decodedFilename = decodeURIComponent(decodedFilename);
+    } catch {
+      // keep the once-decoded name; the whitelist below strips '%'
+    }
     const safeFilename = decodedFilename.replace(/[^a-zA-Z0-9._ -]/g, '');
     const underscoreFilename = safeFilename.replace(/\s+/g, '_');
     const strippedFilename = safeFilename.replace(/[^a-zA-Z0-9._-]/g, '');
