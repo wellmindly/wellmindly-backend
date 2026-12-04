@@ -22,6 +22,7 @@ import {
   addAllowedDomain,
   deleteAllowedDomain,
   addBypassEmail,
+  BypassPersistError,
   deleteBypassEmail,
   isStudentEligible,
 } from '../services/accessControl';
@@ -957,8 +958,9 @@ router.post(
         bypassEmail: item,
       });
     } catch (error: any) {
-      console.error('Error adding bypass email:', error);
-      res.status(400).json({ error: error?.message || 'Failed to add bypass email' });
+      console.error('Error adding bypass email:', error?.message || error);
+      const status = error instanceof BypassPersistError ? 503 : 400;
+      res.status(status).json({ error: error?.message || 'Failed to add bypass email' });
     }
   }
 );

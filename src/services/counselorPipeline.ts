@@ -293,3 +293,33 @@ export async function buildCounselorPipeline(): Promise<PipelineItem[]> {
   items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   return items;
 }
+
+/**
+ * A row in the admin "Counselor Applications" list is keyed by an application id
+ * (source 'application') or an invitation id (source 'invitation'). Older admin
+ * builds, a stale tab or the overview feed can send either id to either route, so
+ * resolve both before answering "not found".
+ */
+export async function resolvePipelineRecord(id: string) {
+  const [application, invitation] = await Promise.all([
+    prisma.counselorOnboarding.findUnique({ where: { id } }),
+    prisma.counselorInvitation.findUnique({ where: { id } }),
+  ]);
+  const email = application ? normalizeEmail(application.email) : invitation ? normalizeEmail(invitation.email) : null;
+  return { application, invitation, email };
+}
+
+/**
+ * Removes a person from the Applications list: every application submitted with
+ * this email (the list shows only the newest, so deleting one row used to bring an
+ * older duplicate back) and any invitation that has not been used yet (its setup
+ * link stops working). Activated counselor accounts are never touched here.
+ */
+export async function removeFromPipeline(email: string): Promise<{ applications: number; invitations: number }> {
+  const clean = normalizeEmail(email);
+  const [applications, invitations] = await prisma.$transaction([
+    prisma.counselorOnboarding.deleteMany({ where: { email: { equals: clean, mode: 'insensitive' } } }),
+    prisma.counselorInvitation.deleteMany({ where: { email: { equals: clean, mode: 'insensitive' }, used: false } }),
+  ]);
+  return { applications: applications.count, invitations: invitations.count };
+}

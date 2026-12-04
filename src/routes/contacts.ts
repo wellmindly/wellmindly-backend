@@ -23,6 +23,8 @@ import {
   closeInvitationFor,
   issueCounselorInvitation,
   REQUESTED_DOCS,
+  removeFromPipeline,
+  resolvePipelineRecord,
   sendDocsRequestEmail,
 } from '../services/counselorPipeline';
 
@@ -1134,13 +1136,33 @@ router.delete(
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id as string;
-      await prisma.counselorOnboarding.delete({ where: { id } });
-      res.status(200).json({ success: true, message: 'Counselor request deleted' });
-    } catch (error) {
-      if ((error as { code?: string })?.code === 'P2025') {
-        res.status(404).json({ error: 'Counselor request not found' });
+      // The id may be an application or a direct invitation. Either way the person is
+      // removed from the list completely: all their applications (duplicates included)
+      // and any unused invitation. Deleting only the one row used to bring an older
+      // duplicate (or the invitation) straight back, so "Delete" looked broken.
+      const { email } = await resolvePipelineRecord(id);
+      if (!email) {
+        res.status(404).json({ error: 'This applicant was already removed. The list has been refreshed.' });
         return;
       }
+      const removed = await removeFromPipeline(email);
+
+      await prisma.auditLog.create({
+        data: {
+          action: 'COUNSELOR_APPLICATION_REMOVED',
+          targetEntity: 'CounselorOnboarding',
+          targetId: id,
+          actorId: req.user?.sub || null,
+          details: { targetEmail: email, ...removed, timestamp: new Date().toISOString() },
+        },
+      }).catch(() => {});
+
+      res.status(200).json({
+        success: true,
+        removed,
+        message: `${email} was removed from Counselor Applications${removed.invitations ? ' and their setup link no longer works' : ''}.`,
+      });
+    } catch (error) {
       console.error('Error deleting counselor request:', error);
       res.status(500).json({ error: 'Failed to delete counselor onboarding request' });
     }
@@ -1154,24 +1176,25 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id as string;
-      const application = await prisma.counselorOnboarding.findUnique({ where: { id } });
+      const { application, invitation } = await resolvePipelineRecord(id);
 
-      if (!application) {
-        res.status(404).json({ error: 'Counselor application not found. It may have been deleted; refresh the list.' });
+      if (!application && !invitation) {
+        res.status(404).json({ error: 'This applicant was already removed. The list has been refreshed.' });
         return;
       }
 
+      const to = application ? application.email : invitation!.email;
       const emailDelivered = await sendDocsRequestEmail({
-        to: application.email,
-        name: application.name,
-        credentials: application.credentials,
+        to,
+        name: application ? application.name : `${invitation!.firstName} ${invitation!.lastName}`.trim(),
+        credentials: application?.credentials,
       });
 
       // Record journey stage in audit log for tracking
       await prisma.auditLog.create({
         data: {
           action: 'COUNSELOR_DOCS_REQUESTED',
-          targetEntity: 'CounselorOnboarding',
+          targetEntity: application ? 'CounselorOnboarding' : 'CounselorInvitation',
           targetId: id,
           actorId: req.user?.sub || null,
           details: {
@@ -1181,14 +1204,14 @@ router.post(
             timestamp: new Date().toISOString(),
           },
         },
-      });
+      }).catch((err) => console.warn('Audit log write failed:', err?.message));
 
       res.status(200).json({
         success: true,
         emailDelivered,
         message: emailDelivered
-          ? `Document & certificate request email sent to ${application.email}`
-          : `Document request recorded, but the email to ${application.email} could not be sent. Contact them directly.`,
+          ? `Document & certificate request email sent to ${to}`
+          : `Document request recorded, but the email to ${to} could not be sent. Contact them directly.`,
       });
     } catch (error) {
       console.error('Error requesting counselor documents:', error);
@@ -1204,16 +1227,27 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id as string;
-      const application = await prisma.counselorOnboarding.findUnique({ where: { id } });
+      const record = await resolvePipelineRecord(id);
 
-      if (!application) {
-        res.status(404).json({ error: 'Counselor application not found. It may have been deleted; refresh the list.' });
+      if (!record.application && !record.invitation) {
+        res.status(404).json({ error: 'This applicant was already removed. The list has been refreshed.' });
         return;
       }
 
+      // A direct invitation has no application form behind it: treat "approve" as
+      // "send a fresh setup link", with the same account checks as a new invite.
+      const application = record.application ?? {
+        name: `${record.invitation!.firstName} ${record.invitation!.lastName}`.trim(),
+        email: record.invitation!.email,
+        credentials: '',
+        experience: '',
+        message: '',
+        phone: null as string | null,
+      };
+
       const nameParts = application.name.trim().split(/\s+/);
-      const firstName = nameParts[0] || application.name;
-      const lastName = nameParts.slice(1).join(' ') || 'Counselor';
+      const firstName = record.invitation?.firstName || nameParts[0] || application.name;
+      const lastName = record.invitation?.lastName || nameParts.slice(1).join(' ') || 'Counselor';
       const cleanEmail = normalizeEmail(application.email);
 
       const user = await prisma.user.findFirst({ where: { email: { equals: cleanEmail, mode: 'insensitive' } } });
@@ -1223,8 +1257,8 @@ router.post(
           email: cleanEmail,
           firstName,
           lastName,
-          template: 'approved',
-          credentials: application.credentials,
+          template: record.application ? 'approved' : 'invite',
+          credentials: application.credentials || undefined,
         });
 
         await prisma.auditLog.create({
@@ -1263,7 +1297,8 @@ router.post(
       // approval. Only an existing counselor account is reused here.
       if (user.role !== 'COUNSELOR') {
         res.status(409).json({
-          error: `${cleanEmail} already belongs to a ${user.role.toLowerCase()} account, so it cannot be approved as a counselor. Ask the applicant to apply with a different email.`,
+          error: `${cleanEmail} is already a ${user.role.toLowerCase()} login on WellMindly, so it cannot also be a counselor login. Ask them for a different email (a work address is best), or remove this row.`,
+          code: 'EMAIL_IN_USE',
         });
         return;
       }

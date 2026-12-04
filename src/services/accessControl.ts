@@ -365,6 +365,8 @@ export async function deleteAllowedDomain(idOrDomain: string): Promise<boolean> 
  * Add a bypass student email.
  * Directly persists to PostgreSQL and local cache.
  */
+export class BypassPersistError extends Error {}
+
 export async function addBypassEmail(rawEmail: string, note?: string): Promise<BypassEmailItem> {
   const cleanEmail = normalizeEmail(rawEmail);
   if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -386,13 +388,13 @@ export async function addBypassEmail(rawEmail: string, note?: string): Promise<B
     createdAt: new Date().toISOString(),
   };
 
-  data.bypassEmails.unshift(newItem);
-  writeLocalData(data);
-
-  // Directly persist to PostgreSQL
-  try {
-    const prismaAny = prisma as any;
-    if (prismaAny.bypassEmail) {
+  // The database is the only store that survives a deploy (the JSON file is replaced
+  // by the copy in git every time). Saving "locally" when the database write failed
+  // answered 201 to the admin and then silently lost the entry on the next deploy,
+  // which is how bypass students lost booking access. Fail loudly instead.
+  const prismaAny = prisma as any;
+  if (prismaAny.bypassEmail) {
+    try {
       await prismaAny.bypassEmail.upsert({
         where: { email: cleanEmail },
         update: { note: newItem.note },
@@ -402,10 +404,14 @@ export async function addBypassEmail(rawEmail: string, note?: string): Promise<B
           note: newItem.note,
         },
       });
+    } catch (dbErr) {
+      console.error('[AccessControl] Bypass email could not be saved to the database:', (dbErr as Error)?.message);
+      throw new BypassPersistError('The bypass email could not be saved. Please try again in a minute.');
     }
-  } catch (dbErr) {
-    console.warn('[AccessControl] DB upsert failed, saved locally:', dbErr);
   }
+
+  data.bypassEmails.unshift(newItem);
+  writeLocalData(data);
 
   return newItem;
 }

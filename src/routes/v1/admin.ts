@@ -8,6 +8,7 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { normalizeAvatarUrl } from './counselors';
 import { parsePagination } from '../../utils/pagination';
+import { anonymiseCounselor } from '../auth';
 import { parseSearch, matchAllWords } from '../../utils/search';
 import {
   closeInvitationFor,
@@ -15,6 +16,7 @@ import {
   issueCounselorInvitation,
   normalizeEmail,
   REQUESTED_DOCS,
+  removeFromPipeline,
   sendDocsRequestEmail,
 } from '../../services/counselorPipeline';
 
@@ -60,7 +62,12 @@ router.post('/counselors/invite', async (req: AuthenticatedRequest, res: Respons
       sendError(res, 'ALREADY_ACTIVATED', `${cleanEmail} has already activated a counselor account and is listed in the Counselor Directory.`, 409);
       return;
     }
-    sendError(res, 'USER_EXISTS', `A registered ${existingUser.role.toLowerCase()} account with email '${cleanEmail}' already exists.`, 409);
+    sendError(
+      res,
+      'USER_EXISTS',
+      `${cleanEmail} is already a ${existingUser.role.toLowerCase()} login on WellMindly, so it cannot also be a counselor login. Invite them with a different email (a work address is best).`,
+      409
+    );
     return;
   }
 
@@ -186,7 +193,7 @@ router.delete('/counselors/invitations/:id', async (req: AuthenticatedRequest, r
   const id = String(req.params.id);
   const invitation = await prisma.counselorInvitation.findUnique({ where: { id } });
   if (!invitation) {
-    sendError(res, 'NOT_FOUND', 'Invitation not found. It may already have been revoked.', 404);
+    sendError(res, 'NOT_FOUND', 'This invitation was already revoked. The list has been refreshed.', 404);
     return;
   }
   if (invitation.used) {
@@ -256,6 +263,41 @@ router.get('/counselors', async (req: AuthenticatedRequest, res: Response) => {
   }));
 
   sendSuccess(res, formattedCounselors, 200, { page, limit, total, totalPages: Math.ceil(total / limit) });
+});
+
+/**
+ * DELETE /api/v1/admin/counselors/:id
+ * Remove a counselor from the Directory. Same routine as a counselor deleting their
+ * own account: personal data erased, sign-in disabled, upcoming sessions cancelled
+ * (students are emailed), session history kept under "Deleted Counselor", and the
+ * email freed so it can be invited again.
+ */
+router.delete('/counselors/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const id = String(req.params.id);
+  const profile = await prisma.counselorProfile.findUnique({
+    where: { id },
+    include: { user: { select: { id: true, email: true, deletedAt: true } } },
+  });
+  if (!profile || profile.deletedAt || profile.user.deletedAt) {
+    sendError(res, 'NOT_FOUND', 'This counselor was already removed. The list has been refreshed.', 404);
+    return;
+  }
+  const email = profile.user.email;
+  await anonymiseCounselor({ id: profile.user.id, email }, profile.id);
+  // Their application form rows (name, phone, message) must go too, or they would
+  // reappear under Counselor Applications once the account no longer matches.
+  await removeFromPipeline(email);
+
+  logAuditEvent({
+    actorId: req.user?.sub || null,
+    action: 'REMOVE_COUNSELOR_BY_ADMIN',
+    targetEntity: 'CounselorProfile',
+    targetId: id,
+    ipAddress: typeof req.ip === 'string' ? req.ip : null,
+    details: { email },
+  });
+
+  sendSuccess(res, { message: `${email} was removed from the Counselor Directory and can no longer sign in.` });
 });
 
 /**
