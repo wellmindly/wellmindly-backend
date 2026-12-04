@@ -274,7 +274,8 @@ router.get(
                   maxScore: true,
                 },
               },
-              feedback: true,
+              // Rating only; the free-text comment is shown on the feedback page.
+              feedback: { select: { rating: true, createdAt: true } },
             },
             orderBy: { completedAt: 'desc' },
           },
