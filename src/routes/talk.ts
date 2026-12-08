@@ -58,8 +58,15 @@ function sendTalkError(res: Response, status: number, error: string, raw: unknow
 // are still a student asking for help: probe the text of non-string values too.
 function crisisProbe(raw: unknown): string {
   if (typeof raw === 'string') return raw;
-  if (raw === null || raw === undefined) return '';
-  try { return JSON.stringify(raw) ?? ''; } catch { return ''; }
+  const parts: string[] = [];
+  const walk = (v: unknown, depth: number) => {
+    if (parts.length >= 200 || depth > 5) return;
+    if (typeof v === 'string') parts.push(v.slice(0, CRISIS_STORE_MAX_CHARS));
+    else if (Array.isArray(v)) v.slice(0, 200).forEach((x) => walk(x, depth + 1));
+    else if (v && typeof v === 'object') Object.values(v as object).slice(0, 200).forEach((x) => walk(x, depth + 1));
+  };
+  walk(raw, 0);
+  return parts.join(' ');
 }
 
 function cleanReason(raw: unknown): string | null {

@@ -111,22 +111,32 @@ const UNSAVED_DEDUPE_MS = 60 * 60 * 1000;
  */
 export async function notifyUnsavedCrisis(opts: { userId: string }): Promise<void> {
   try {
+    // Fail open: the likely cause of an unsaved crisis is a database fault, so
+    // a failing dedupe lookup or audit write must not stop the team email.
+    // A duplicate email is better than none.
     const since = new Date(Date.now() - UNSAVED_DEDUPE_MS);
-    const existing = await prisma.auditLog.findFirst({
-      where: { action: TALK_UNSAVED_CRISIS_ACTION, actorId: opts.userId, createdAt: { gte: since } },
-      select: { id: true },
-    });
-    if (existing) return;
-
-    await prisma.auditLog.create({
-      data: {
-        actorId: opts.userId,
-        action: TALK_UNSAVED_CRISIS_ACTION,
-        targetEntity: 'User',
-        targetId: opts.userId,
-        details: { source: 'automated crisis detection', saved: false },
-      },
-    });
+    try {
+      const existing = await prisma.auditLog.findFirst({
+        where: { action: TALK_UNSAVED_CRISIS_ACTION, actorId: opts.userId, createdAt: { gte: since } },
+        select: { id: true },
+      });
+      if (existing) return;
+    } catch (err) {
+      console.error('[talkEscalation] unsaved crisis dedupe lookup failed:', err instanceof Error ? err.message : 'unknown error');
+    }
+    try {
+      await prisma.auditLog.create({
+        data: {
+          actorId: opts.userId,
+          action: TALK_UNSAVED_CRISIS_ACTION,
+          targetEntity: 'User',
+          targetId: opts.userId,
+          details: { source: 'automated crisis detection', saved: false },
+        },
+      });
+    } catch (err) {
+      console.error('[talkEscalation] unsaved crisis audit write failed:', err instanceof Error ? err.message : 'unknown error');
+    }
 
     const sent = await sendEmail({
       to: env.CONTACT_NOTIFY_TO,

@@ -207,6 +207,26 @@ describe('TalkMindly: a crisis submission rejected by validation still gets the 
     await vi.waitFor(() => expect(mockSendEmail).toHaveBeenCalledTimes(1));
   });
 
+  it('detects a crisis phrase split by a newline inside a non-string body', async () => {
+    const res = await send(NOTE, { content: ['I want\nto die'] });
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBe(true);
+    const r2 = await send(REPLY, { content: { a: ['x', { b: 'I want to kill myself' }] } });
+    expect(r2.body.isCrisis).toBe(true);
+  });
+
+  it('fails open: the team email is still sent when the audit lookup or write throws', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockSendEmail.mockClear();
+    prisma.auditLog.findFirst.mockRejectedValueOnce(new Error('db down'));
+    prisma.auditLog.create.mockRejectedValueOnce(new Error('db down'));
+    const res = await send(NOTE, { content: ['I want to die'] });
+    expect(res.body.isCrisis).toBe(true);
+    await vi.waitFor(() => expect(mockSendEmail).toHaveBeenCalledTimes(1));
+    err.mockRestore();
+  });
+
   it('controls: empty, whitespace, over-length and profanity-only non-crisis stay plain 400s with no crisis fields and no alert', async () => {
     const prisma = (await import('../lib/prisma')).default as any;
     mockSendEmail.mockClear();
