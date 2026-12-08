@@ -39,6 +39,8 @@ Required: `DATABASE_URL`, `JWT_SECRET`. Optional: `PORT`, `ALLOWED_ORIGINS`, `GO
 - `LEGACY_CRISIS_PATTERNS` (the original TalkMindly regexes) are kept **verbatim**; never edit or remove them, only add.
 - Every change needs cases in `src/tests/crisisDetection.test.ts` (and the chat/talk crisis tests) for both the new match and the phrases deliberately not matched. The crisis response must still work when the AI is down.
 - Hotlines come from `prisma/data/hotlines.json` via the seeder; the production table can be stale, so check it after editing the JSON.
+- `/api/students/hotlines` serves the JSON file (loaded at startup by `lib/hotlines.ts`); the DB table is only a fallback if the file cannot be read. So a deploy of the JSON changes the live crisis page; the seeder/table does not matter unless the file fails to load.
+- Link health: `npx ts-node scripts/check-hotline-links.ts` (add `--json` for raw output) probes every `website`, retries once, and reports OK / REDIRECTED / UNVERIFIED (403/429 bot blocking) / DEAD. It exits 1 on DEAD. Run it from a normal network (some sites block cloud IPs), and never change phone numbers based on it.
 
 ## University privacy: k = 10
 
