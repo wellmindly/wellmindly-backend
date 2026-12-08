@@ -264,7 +264,8 @@ export function cleanResultInsight(raw: unknown): ResultInsight | null {
     .slice(0, 2);
   const all = [summary, ...noticing].join('\n');
   if (INSIGHT_BANNED_WORDS.test(all) || INSIGHT_UNSAFE_ADVICE.test(all) || INSIGHT_CLINICAL.test(all)) return null;
-  if (/\d+\s?%|\b\d{2,3}\s*(?:\/|out of)\s*100\b/i.test(all)) return null;
+  // Scores and numbers are not wanted anywhere in the text.
+  if (/\d/.test(all)) return null;
   return { summary, noticing };
 }
 
@@ -291,12 +292,18 @@ ${input.dimensions.map((d) => `- ${d.name}: ${d.detail}`).join('\n')}`;
         generationConfig: { responseMimeType: 'application/json', temperature: 0.7 },
         systemInstruction: RESULT_INSIGHT_SYSTEM_PROMPT,
       });
-      const result = (await Promise.race([
-        model.generateContent(prompt),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Gemini API call timed out')), Math.min(INSIGHT_ATTEMPT_MS, remaining))
-        ),
-      ])) as any;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: any;
+      try {
+        result = await Promise.race([
+          model.generateContent(prompt),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Gemini API call timed out')), Math.min(INSIGHT_ATTEMPT_MS, remaining));
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(result.response.text() || '{}');

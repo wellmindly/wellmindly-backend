@@ -1,9 +1,8 @@
 import { Router, Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { generateCheckinInsight, generateQuizFeedback, generateResultInsight, getGeminiClient, isCheckinTitle, parseStoredClassification, type QuizFeedback } from '../utils/ai';
-import { buildInsightInput, getOrGenerateInsight } from '../services/resultInsight';
+import { buildInsightInput, consumeInsightBudget, getOrGenerateInsight, hasCachedInsight } from '../services/resultInsight';
 import { bandFor, bandForPercent, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
 
 const router = Router();
@@ -344,18 +343,6 @@ router.post(
 );
 
 
-// Each uncached call is a model request, so cap them per student. Repeat views
-// of a result are served from the in-memory cache and are cheap.
-const insightLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: false,
-  keyGenerator: (req) => req.user?.sub || req.ip || 'unknown',
-  message: { error: 'Too many summary requests, please try again later' },
-});
-
 /**
  * POST /api/quizzes/:resultId/insight
  *
@@ -368,6 +355,7 @@ const insightLimiter = rateLimit({
  *      'support' (heavier check-in band, or a crisis phrase) the page shows its
  *      support block instead
  *  404 not found or not the student's own result
+ *  429 more than 20 uncached generations in an hour (cached views are free)
  *  503 { unavailable: true }  AI off, slow or its reply was rejected; the page
  *      simply hides the section
  *
@@ -377,7 +365,6 @@ router.post(
   '/:resultId/insight',
   authenticateJWT,
   authorizeRoles('STUDENT', 'ADMIN'),
-  insightLimiter,
   async (req: Request, res: Response) => {
     try {
       const resultId = req.params.resultId;
@@ -408,7 +395,13 @@ router.post(
         return;
       }
 
-      const insight = await getOrGenerateInsight(`${userId}:${resultId}`, () => generateResultInsight(gate.input));
+      const key = `${userId}:${resultId}`;
+      // Only a real model call counts against the hourly limit.
+      if (!hasCachedInsight(key) && !consumeInsightBudget(userId)) {
+        res.status(429).json({ error: 'Too many summary requests, please try again later' });
+        return;
+      }
+      const insight = await getOrGenerateInsight(key, () => generateResultInsight(gate.input));
       if (!insight) {
         res.status(503).json({ unavailable: true });
         return;

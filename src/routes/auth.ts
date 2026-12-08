@@ -10,6 +10,7 @@ import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
 import { OtpStore, generateOtpCode } from '../lib/otpStore';
+import { clearInsightCacheForUser } from '../services/resultInsight';
 
 const router = Router();
 const googleClient = new OAuth2Client(env.GOOGLE_CLIENT_ID);
@@ -852,9 +853,12 @@ async function deleteUserAndAssociatedData(userId: string) {
   });
 
   // 4. Delete user record (cascading deletes quizResults, chatMessages, dailyCheckins, talkNotes, talkReplies, talkReactions, talkReports, notifications)
-  return await prisma.user.delete({
+  const deleted = await prisma.user.delete({
     where: { id: userId },
   });
+  // Drop any cached "Your summary" text for this student.
+  clearInsightCacheForUser(userId);
+  return deleted;
 }
 
 /**

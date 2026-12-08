@@ -1,6 +1,5 @@
 import { detectCrisis } from '../lib/crisisDetection';
 import { bandFor, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
-import { isCheckinTitle } from '../utils/ai';
 import type { ResultInsight, ResultInsightInput } from '../utils/ai';
 
 /**
@@ -40,16 +39,35 @@ const SCALE_NOTE: Record<InsightKind, string> = {
     'Each dimension is about the last two weeks; higher means it came up more often. Keep the tone gentle and plain.',
 };
 
-/** Quiz titles (lower case) the app uses for each kind. */
+/**
+ * Exact quiz titles the app uses for each kind (lower case), including the
+ * pre-rename title of the wellbeing check-in. Matching is exact on purpose:
+ * POST /quizzes/submit auto-creates a Quiz from whatever title a client sends,
+ * so a title such as "phq <anything>" must never count as a known quiz.
+ */
+const TITLE_TO_KIND: Record<string, InsightKind> = {
+  'signature strengths': 'strengths',
+  'personality profile': 'bigfive',
+  'what matters most': 'values',
+  'strength & shadow': 'type',
+  'emotional check-in': 'emotional',
+  'wellbeing check-in': 'wellbeing',
+  'phq-9 screening': 'wellbeing',
+};
+
+/** What the AI is told the quiz is called. Fixed here, never taken from the database row. */
+const QUIZ_LABEL: Record<InsightKind, string> = {
+  strengths: 'Signature strengths',
+  bigfive: 'Personality profile',
+  values: 'What matters most',
+  type: 'Strength & shadow',
+  emotional: 'Emotional check-in',
+  wellbeing: 'Wellbeing check-in',
+};
+
 export function insightKindForTitle(title: string | null | undefined): InsightKind | null {
   const t = (title ?? '').trim().toLowerCase();
-  if (t === 'signature strengths') return 'strengths';
-  if (t === 'personality profile') return 'bigfive';
-  if (t === 'what matters most') return 'values';
-  if (t === 'strength & shadow') return 'type';
-  if (t === 'emotional check-in') return 'emotional';
-  if (isCheckinTitle(t)) return 'wellbeing';
-  return null;
+  return Object.prototype.hasOwnProperty.call(TITLE_TO_KIND, t) ? TITLE_TO_KIND[t] : null;
 }
 
 export type InsightGate =
@@ -146,7 +164,7 @@ export function buildInsightInput(
   return {
     ok: true,
     input: {
-      quizTitle: quiz.title,
+      quizTitle: QUIZ_LABEL[kind],
       scaleNote: SCALE_NOTE[kind],
       dimensions: dims.map((d) => ({ name: d.name, detail: d.detail })),
     },
@@ -169,6 +187,40 @@ const cache = new Map<string, CacheEntry>();
 
 export function clearInsightCache(): void {
   cache.clear();
+  budget.clear();
+}
+
+/** Drops every cached summary of one student (account deletion). */
+export function clearInsightCacheForUser(userId: string): void {
+  const prefix = `${userId}:`;
+  for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+  budget.delete(userId);
+}
+
+/** True when a summary (or a recent failure) is cached, so no AI call would be made. */
+export function hasCachedInsight(key: string, now: number = Date.now()): boolean {
+  const hit = cache.get(key);
+  return !!hit && hit.expires > now;
+}
+
+/* Per-student limit on uncached generations. Cached views are free. */
+export const INSIGHT_BUDGET_PER_HOUR = 20;
+const BUDGET_WINDOW_MS = 60 * 60 * 1000;
+const budget = new Map<string, number[]>();
+
+/** Counts one generation for the student; false when they are over the hourly limit. */
+export function consumeInsightBudget(userId: string, now: number = Date.now()): boolean {
+  const recent = (budget.get(userId) ?? []).filter((t) => now - t < BUDGET_WINDOW_MS);
+  if (recent.length >= INSIGHT_BUDGET_PER_HOUR) {
+    budget.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  budget.set(userId, recent);
+  if (budget.size > 5000) {
+    for (const [k, v] of budget) if (!v.some((t) => now - t < BUDGET_WINDOW_MS)) budget.delete(k);
+  }
+  return true;
 }
 
 export function insightCacheSize(): number {
