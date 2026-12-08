@@ -237,3 +237,27 @@ describe('automatic crisis-flag email', () => {
     expect(res.body.isCrisis).toBe(true);
   });
 });
+
+describe('notifyAutoCrisisFlag: a failed email is retried', () => {
+  it('sends again in the background when the first send fails', async () => {
+    const { notifyAutoCrisisFlag } = await import('../services/talkEscalation');
+    vi.useFakeTimers();
+    try {
+      mockAuditFindFirst.mockResolvedValue(null);
+      mockAuditCreate.mockResolvedValue({ id: 'audit-1' });
+      mockSendEmail.mockReset();
+      mockSendEmail.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      await notifyAutoCrisisFlag({ entity: 'TalkNote', postId: 'note-retry' });
+      expect(mockSendEmail).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(mockSendEmail).toHaveBeenCalledTimes(2);
+      expect(mockSendEmail.mock.calls[1][0].subject).toContain('note-retry');
+      warn.mockRestore();
+      info.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
