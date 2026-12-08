@@ -60,7 +60,8 @@ describe('Quizzes and Health API Routes', () => {
           answers: { scores: { 'Good spirits': 50, Calm: 25, Energy: 25, Rested: 25, Engaged: 25, Connection: 0 } }
         });
 
-      expect(res.status).toBe(201);
+      // 200 when the same payload was saved in the last 2 minutes (retry dedupe).
+      expect([200, 201]).toContain(res.status);
       expect(res.body.classification).toBe('A heavy stretch');
       expect(res.body.aiFeedback).not.toBeNull();
       expect(res.body.aiFeedback.bandSafe).toBe(true);
