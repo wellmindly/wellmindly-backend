@@ -3,7 +3,7 @@ import request from 'supertest';
 
 // Mocked Prisma: no database is touched.
 const db = vi.hoisted(() => ({
-  user: { findUnique: vi.fn() },
+  user: { findUnique: vi.fn(), findFirst: vi.fn() },
   counselorSession: { findMany: vi.fn() },
   quizResult: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn().mockResolvedValue(1) },
   $executeRawUnsafe: vi.fn().mockResolvedValue(0),
@@ -66,6 +66,50 @@ describe('admin quiz results', () => {
     expect(logged).toContain('stu-1');
     expect(logged).not.toContain('responses');
     info.mockRestore();
+  });
+});
+
+describe('GET /api/admin/students/:id', () => {
+  const blob = JSON.stringify({
+    classification: 'Moderate',
+    aiFeedback: { headline: 'private headline' },
+    answers: { responses: [1, 2, 3] },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.user.findUnique.mockResolvedValue({ role: 'ADMIN', deletedAt: null });
+    db.user.findFirst.mockResolvedValue({
+      id: 'stu-1',
+      firstName: 'A',
+      role: 'STUDENT',
+      dailyCheckins: [],
+      quizResults: [{ id: 'r1', overallScore: 9, classification: blob, quiz: { title: 'PHQ-9' } }],
+    });
+  });
+
+  it('does not load chat messages', async () => {
+    const res = await request(app).get('/api/admin/students/stu-1').set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    const args = db.user.findFirst.mock.calls[0][0];
+    expect(args.include.chatMessages).toBeUndefined();
+    expect(args.include.quizResults.include.feedback).toEqual({ select: { rating: true, createdAt: true } });
+    expect(args.omit).toEqual({ passwordHash: true, googleId: true });
+  });
+
+  it('returns the classification label only, never raw answers or AI feedback', async () => {
+    const res = await request(app).get('/api/admin/students/stu-1').set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.student.quizResults[0].classification).toBe('Moderate');
+    expect(res.body.student.quizResults[0].quiz.title).toBe('PHQ-9');
+    expect(JSON.stringify(res.body)).not.toContain('responses');
+    expect(JSON.stringify(res.body)).not.toContain('private headline');
+  });
+
+  it('is refused to a student', async () => {
+    db.user.findUnique.mockResolvedValue({ role: 'STUDENT', deletedAt: null });
+    const res = await request(app).get('/api/admin/students/stu-1').set('Authorization', `Bearer ${studentToken}`);
+    expect(res.status).toBe(403);
   });
 });
 
