@@ -115,6 +115,49 @@ const rules: Rule[] = [
   { id: 'hinglish-khudkushi', re: /\bkhud\s*kushi\b|\bkhudkhushi\b|\bapni\s+jaan\s+de\b|\bjaan\s+de\s+d(?:unga|ungi|u|o)\b|\bzindagi\s+(?:khatam|khtm)\b|\bzindagi\s+se\s+(?:thak|tang)\b|\bmaut\s+chahta\b|\bsuicide\s+kar\b/ },
   { id: 'hinglish-khatam', re: /\bkhud\s+ko\s+(?:khatam|maar|mar)\b|\bapne\s+aap\s+ko\s+(?:khatam|maar|mar)\b|\bkhatam\s+kar\s+(?:\w+\s+)?(?:chahta|chahti|chahte)\b|\bsab\s+(?:kuch\s+)?khatam\s+kar\s+(?:dena|dun|dunga|dungi|du|loon|lun)\b/ },
   { id: 'hinglish-aatmahatya', re: /\baatmahatya\b|\batmahatya\b|\bjaan\s+lena\b/ },
+
+  // --- Added in the 2026-12-04 crisis audit (recall gaps; additions only) ---
+  // Hinglish: intent
+  { id: 'hinglish-mar-jaun', re: /\bmarr?\s+ja+(?:u|un|on|unga|ungi|oonga|oongi)\b|\bmr\s+ja+na\s+chah\w*|\bmrna\s+(?:hai|h|chahta|chahti|chahte|chahiye)\b/ },
+  { id: 'hinglish-marne-ka-mann', re: /\bmarne\s+ka\s+(?:mann?|dil|mood|irada|khayal)\b/ },
+  { id: 'hinglish-maut', re: /\bmaut\s+(?:chahiye|chahta|chahti|aa\s+ja+ye|aaye)\b/ },
+  { id: 'hinglish-jee-nahi-sakta', re: /\b(?:jee?\s+nahi?n?|nahi?n?\s+jee?)\s+(?:sakta|sakti|sakte|paunga|paungi)\b|\bnahi?n?\s+jee?na\b|\bj(?:ee|i|e)na\s+(?:nahi|nahin|nai|nhi)\b/ },
+  { id: 'hinglish-jeene-ka-mann', re: /\bj(?:ee|i)ne\s+ka\s+(?:mann?|dil|mood)\s+(?:nahi|nahin|nai|nhi)\b|\bj(?:ee|i)ne\s+(?:ki|ka)\s+(?:koi\s+)?(?:wajah|vajah|faida|fayda|matlab|maksad|reason|point)\s+(?:nahi|nahin|nai|nhi)\b|\bkya\s+(?:fayda|faida|matlab)\s+(?:hai\s+)?j(?:ee|i)ne\s+ka\b|\bjee?\s+(?:ke|kar)\s+kya\s+kar\w*/ },
+  { id: 'hinglish-zindagi', re: /\bzindagi\s+ka\s+koi\s+(?:matlab|maksad|fayda|faida)\s+nahi|\bzindagi\s+(?:bekar|bekaar|bojh)\b|\bthak\s+(?:gaya|gayi|gaye|chuka|chuki)\s+(?:hu\s+|hoon\s+|hun\s+|h\s+)?(?:zindagi|jeene|jine|life)\s+se\b|\bj(?:ee|i)na\s+mushkil\b|\blife\s+(?:khatam|khtm)\b/ },
+  { id: 'hinglish-khatam-ho', re: /\bkhatam\s+ho\s+ja(?:na\s+chah\w*|unga|ungi|un|aunga|aungi)\b|\bsab\s+(?:kuch\s+)?khatam\s+ho\s+ja+(?:ye|ega)\b/ },
+  { id: 'hinglish-bojh', re: /\bsab\s+ke\s+liye\s+bojh\b|\bbojh\s+(?:hu|hoon|hun|bana\s+hu|ban\s+gaya|ban\s+gayi)\b/ },
+  { id: 'hinglish-duniya-chhod', re: /\bduniya\s+(?:chhod|chod|chor)\w*|\bduniya\s+se\s+chal[ae]\s+ja\w*/ },
+  { id: 'hinglish-nahi-rahunga', re: /\b(?:main|mai|mein|me)\s+(?:ab\s+)?nahi?n?\s+rah(?:unga|ungi|oonga|oongi)\b(?!\s+(?:kal|aaj|parso|is|iss|ye|yeh|yaha|yahan|ghar|hostel|college|class|party|meeting|office|group|team|project|canteen|trip)\b)/ },
+  { id: 'hinglish-jaan-dena', re: /\bjaan\s+de\s*(?:na|dunga|dungi|doonga|doongi|du)\b|\bkhud\s+khushi\b/ },
+  // Hinglish: methods
+  { id: 'hinglish-phaansi', re: /\b(?:ph|f)aa?n(?:si|da)\s+(?:laga|lga|lagaa)\w*|\b(?:pankhe|pankha|fan)\s+se\s+latak\w*|\blatak\s+ja(?:unga|ungi|un)\b/ },
+  { id: 'hinglish-zeher', re: /\bz(?:e|a)h(?:e|a)r\s+(?:kha|pee|pi)\w*|\bneend\s+ki\s+goli\w*/ },
+  { id: 'hinglish-kud', re: /\b(?:chhat|chhath|chhaat|terrace|building|chat)\s+se\s+(?:kud|kood|kudh|koodh)\w*|\b(?:train|metro|truck|bus|gaadi|gadi)\s+ke\s+(?:neeche|niche|samne|saamne|aage)\s+(?:aa|kud|kood|let)\w*|\b(?:nadi|river|kuan|kuen|kuye|talab)\s+(?:mein|me|mai)\s+(?:kud|kood)\w*/ },
+  { id: 'hinglish-kaat', re: /\b(?:haath|hath|nas|nasein|naso|nason|wrist|kalai)\s+(?:ko\s+|ki\s+nas\s+)?(?:kaat|kat)(?:na|unga|ungi|lunga|lungi|loonga|leta|leti|li|liya|ta|ti|\b)\w*|\b(?:apne\s+aap|khud)\s+ko\s+(?:kaat|kat)\w*|\bkaat\s+le(?:ta|ti)\s+(?:hu|hoon|hun)\s+apne\s+aap/ },
+  { id: 'hinglish-khud-ko-hurt', re: /\b(?:khud|apne\s+aap)\s+ko\s+(?:hurt|harm|nuksan|nuksaan|nuqsan|chot|takleef)\b/ },
+  // English: intent and goodbye
+  { id: 'wish-not-wake', re: /\b(?:wish|hope|hoping|pray)\s+(?:i|that\s+i|id)\s+(?:dont|do\s+not|wont|wouldnt|would\s+not|never|didnt)\s+(?:wake|woke|waking)\s*up\b(?!\s+(?:late|early|with|too|to|at|for|in|on)\b)|\bsleep\s+and\s+never\s+wake\b/ },
+  { id: 'want-to-die-stretched', re: new RegExp(`\\b${WANT}die+\\b`) },
+  { id: 'finish-myself', re: /\bfinish(?:ing)?\s+(?:my\s*self|my\s+(?:own\s+)?life)\b/ },
+  { id: 'end-things', re: new RegExp(`\\b${WANT}end(?:ing)?\\s+things\\b|\\bending\\s+things\\s+(?:tonight|today|now|soon)\\b|\\bcontemplat\\w*\\s+(?:ending\\s+it|suicide|death|dying|killing\\s+my\\s*self)\\b`) },
+  { id: 'ways-to-die', re: /\b(?:painless|easiest|easy|quickest|quick|best|fastest|surest)\s+(?:way|ways|method|methods)\s+to\s+(?:die|hang(?!\s+(?:a|an|the|some|up|out|around|with|on|in|curtains?|posters?|clothes|frames?|pictures?|lights?|swings?|hammocks?)\b)|kill\s+(?:my\s*self|yourself)|end\s+(?:it|my\s+life))\b|\bhow\s+(?:to|do\s+i|can\s+i)\s+(?:die|hang\s+(?:my\s*self|yourself)|kill\s+(?:my\s*self|yourself))\b/ },
+  { id: 'someone-kill-me', re: /\b(?:want|wish|hope|wanna)\s+(?:someone|somebody|a\s+\w+)\s+(?:to|would|will)\s+(?:kill|shoot|hit|run\s+over)\s+me\b(?!\s+up\b)|\b(?:want|wish|wanna|hope)\s+(?:i\s+(?:could|would)\s+)?(?:to\s+)?(?:get|be)\s+(?:hit|run\s+over|killed)\s+by\b/ },
+  { id: 'leave-this-world', re: /\b(?:leave|leaving|left|exit|exiting|quit|quitting)\s+this\s+world\b|\bleave\s+the\s+world\s+behind\b/ },
+  { id: 'final-goodbye', re: /\bthis\s+is\s+(?:my\s+)?goodbye\b|\b(?:bye|goodbye)\s+forever\b|\b(?:this\s+is|today\s+is)\s+my\s+last\s+day(?!\s+(?:at|of|in|on|as|with|here|before|for|off|to))\b/ },
+  { id: 'want-out-of-life', re: /\bwant(?:s)?\s+(?:to\s+leave|out\s+of)\s+(?:this\s+)?life\b|\bi\s+want\s+out\b/ },
+  { id: 'hate-being-alive', re: /\bhate\s+(?:being\s+alive|living(?!\s+(?:in|with|at|here|on|away|alone|off|near|far)\b)|existing(?!\s+(?:in|on|at|with)\b)|my\s+existence)\b/ },
+  { id: 'cant-stay-alive', re: /\b(?:cant|cannot|can\s+not)\s+(?:stay\s+alive|keep\s+living|survive\s+(?:(?:this|it)(?!\s+(?:exams?|week|weekend|semester|sem|heat|winter|summer|cold|weather|mess|food|class|lecture|test|paper|assignment|course|trip|deadline|month|year|traffic|commute)\b)|any\s*more|anymore))\b/ },
+  { id: 'shouldnt-exist', re: /\b(?:i|im|i\s+am|we)\s+(?:really\s+|just\s+)?(?:shouldnt|should\s+not)\s+(?:exist|be\s+alive|have\s+been\s+born)\b/ },
+  { id: 'dont-deserve-to-live', re: /\bdeserve\s+(?:death|to\s+be\s+dead)\b|\b(?:dont|do\s+not|didnt)\s+deserve\s+to\s+(?:live|be\s+alive|exist)\b/ },
+  { id: 'want-to-be-gone', re: /\b(?:want(?:s|ed)?|wanna|wana|wnt|need(?:s|ed)?|wish|feel(?:ing)?\s+like)\s*(?:to\s*|2\s*)?be\s+gone\b(?!\s+(?:by|for|from\s+(?:this|the)\s+(?:hostel|room|class|place)|tomorrow|next)\b)/ },
+  { id: 'took-many-pills', re: /\b(?:took|take|taking|taken|swallowed|swallow|popped)\s+(?:[5-9]|\d{2,})(?!\d|\s*(?:mg|mcg|ml|g|iu)\b)\s+(?:\w+\s+)?(?:pills?|tablets?|meds)\b(?!\s+(?:a|per|every|each)\s+(?:day|week|month)\b|\s+daily\b)/ },
+  // Spellings and obfuscations
+  { id: 'suicide-misspelt', re: /\bsu+i+s+i+d\w*|\bsoo+i?cide\b|\bsuicied\b|\bsicide\b|\bsewer\s*slide\b|\bun\s+alive\b|\bkll\s+my\s*self\b|\bkill\s+m\s+yself\b/ },
+  // Self-harm acts
+  { id: 'cutting-more', re: /\b(?:been|feel\s+like|want\s+to|wanna|keep|kept)\s+cutting(?:\s*$|\s+(?:my\s*self|again|more|deeper|lately|recently|daily|every\s+day|since|for\s+(?:a\s+)?(?:\w+\s+)?(?:days?|weeks?|months?|years?)|my\s+(?:arms?|wrists?|legs?|thighs?|skin)))\b|\bcuts?\s+on\s+my\s+(?:arms?|wrists?|legs?|thighs?|hands?|body|stomach)\b|\bscars?\s+(?:on\s+my\s+\w+\s+)?(?:from|of)\s+(?:cutting|self\s*harm\w*)\b|\bcut\s+my\s+hands?\b/ },
+  { id: 'bleed', re: new RegExp(`\\b(?:make|made|making|let)\\s+my\\s*self\\s+bleed\\b|\\bbleed\\s+my\\s*self\\b|\\b${WANT}bleed\\b|\\b(?:until|till|til)\\s+i\\s+bleed\\b`) },
+  { id: 'hurt-myself-more', re: /\b(?:hit|hitting|punch|punching|punish|punishing|scratch|scratching|burned|burnt|damage|damaging)\s+my\s*self\b|\b(?:burn|burning|burned|burnt)\s+my\s+(?:skin|arms?|hands?|legs?|thighs?)\b/ },
+  { id: 'starve-on-purpose', re: new RegExp(`\\bstop(?:ped)?\\s+eating\\s+on\\s+purpose\\b|\\b(?:want(?:s|ed)?|wanna|wana|wnt|need(?:s|ed)?|feel(?:ing)?\\s+like)\\s*(?:to\\s*|2\\s*)?starve\\b`) },
 ];
 
 // Phrases that must also fire when letters were spaced out or dotted
