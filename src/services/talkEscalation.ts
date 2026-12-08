@@ -98,3 +98,47 @@ export async function notifyAutoCrisisFlag(opts: {
     console.error('[talkEscalation] auto crisis notification failed:', err instanceof Error ? err.message : 'unknown error');
   }
 }
+
+export const TALK_UNSAVED_CRISIS_ACTION = 'TALK_CRISIS_UNSAVED';
+const UNSAVED_DEDUPE_MS = 60 * 60 * 1000;
+
+/**
+ * Called when a TalkMindly submission that the detector reads as a crisis could
+ * not be saved (invalid body, no peer profile, missing room or note, database
+ * error), so there is no post id to flag. Emails the team once per student per
+ * hour; the email carries no text and no identity beyond the user id. Never
+ * throws and never blocks the request; call it without awaiting.
+ */
+export async function notifyUnsavedCrisis(opts: { userId: string }): Promise<void> {
+  try {
+    const since = new Date(Date.now() - UNSAVED_DEDUPE_MS);
+    const existing = await prisma.auditLog.findFirst({
+      where: { action: TALK_UNSAVED_CRISIS_ACTION, actorId: opts.userId, createdAt: { gte: since } },
+      select: { id: true },
+    });
+    if (existing) return;
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: opts.userId,
+        action: TALK_UNSAVED_CRISIS_ACTION,
+        targetEntity: 'User',
+        targetId: opts.userId,
+        details: { source: 'automated crisis detection', saved: false },
+      },
+    });
+
+    const sent = await sendEmail({
+      to: env.CONTACT_NOTIFY_TO,
+      subject: `[TalkMindly crisis flag] unsaved submission by user ${opts.userId}`,
+      html: wrap('TalkMindly crisis submission not saved', [
+        `<strong>User id:</strong> ${escapeHtml(opts.userId)}`,
+        `<strong>Time:</strong> ${escapeHtml(new Date().toISOString())} (UTC)`,
+        'A submission flagged by automated crisis detection could not be saved (invalid or failed request). The student was shown the helplines. There is no post to read; check the user in the admin console.',
+      ]),
+    });
+    if (!sent) console.warn(`[talkEscalation] unsaved crisis email for user ${opts.userId} was not delivered`);
+  } catch (err) {
+    console.error('[talkEscalation] unsaved crisis notification failed:', err instanceof Error ? err.message : 'unknown error');
+  }
+}

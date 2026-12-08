@@ -5,7 +5,7 @@ import { detectCrisis } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
-import { notifyAutoCrisisFlag } from '../services/talkEscalation';
+import { notifyAutoCrisisFlag, notifyUnsavedCrisis } from '../services/talkEscalation';
 import { validateNickname } from '../lib/nickname';
 
 const router = Router();
@@ -42,13 +42,24 @@ function prepareContent(raw: unknown, max: number, tooLongMessage: string): Prep
 // "set up your profile" or "failed to post".
 const CRISIS_ERROR_REASON =
   "It sounds like you're going through something really hard. Your message wasn't posted, but you don't have to wait for the board: the people on the next page can talk to you today.";
-function sendTalkError(res: Response, status: number, error: string, raw: unknown): void {
-  const body: { error: string; isCrisis?: true; reason?: string } = { error };
-  if (detectCrisis(raw).isCrisis) {
+function sendTalkError(res: Response, status: number, error: string, raw: unknown, userId?: string): void {
+  const body: { error: string; isCrisis?: true; reason?: string; message?: string } = { error };
+  if (detectCrisis(crisisProbe(raw)).isCrisis) {
     body.isCrisis = true;
     body.reason = CRISIS_ERROR_REASON;
+    body.message = CRISIS_ERROR_REASON;
+    // Nothing was saved, so there is no post id: alert the team that a crisis
+    // submission was lost (once per student per hour, no post text in the email).
+    if (userId) void notifyUnsavedCrisis({ userId });
   }
   res.status(status).json(body);
+}
+// A body like {"content": ["I want to die"]} is not a valid post, but the words
+// are still a student asking for help: probe the text of non-string values too.
+function crisisProbe(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (raw === null || raw === undefined) return '';
+  try { return JSON.stringify(raw) ?? ''; } catch { return ''; }
 }
 
 function cleanReason(raw: unknown): string | null {
@@ -597,7 +608,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       `Content exceeds ${NOTE_MAX_CHARS} characters limit`,
     );
     if (!prepared.ok) {
-      res.status(400).json({ error: prepared.error });
+      sendTalkError(res, 400, prepared.error, (req.body as { content?: unknown })?.content, userId);
       return;
     }
     const content = prepared.content;
@@ -612,7 +623,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     });
 
     if (!user || !user.talkTermsAccepted || !user.talkNickname) {
-      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before posting', content);
+      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before posting', content, userId);
       return;
     }
 
@@ -620,7 +631,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     // insert, where an unknown room used to surface as a 500 from the FK.
     const room = await prisma.talkRoom.findUnique({ where: { id: req.params.roomId as string } });
     if (!room || !room.isActive) {
-      sendTalkError(res, 404, 'Room not found', content);
+      sendTalkError(res, 404, 'Room not found', content, userId);
       return;
     }
 
@@ -712,7 +723,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     });
   } catch (err) {
     console.error('Error creating note:', err);
-    sendTalkError(res, 500, 'Failed to drop note', (req.body as { content?: unknown })?.content);
+    sendTalkError(res, 500, 'Failed to drop note', (req.body as { content?: unknown })?.content, req.user?.sub);
   }
 });
 
@@ -731,7 +742,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
       `Reply exceeds ${REPLY_MAX_CHARS} characters limit`,
     );
     if (!prepared.ok) {
-      res.status(400).json({ error: prepared.error });
+      sendTalkError(res, 400, prepared.error, (req.body as { content?: unknown })?.content, userId);
       return;
     }
     const content = prepared.content;
@@ -746,7 +757,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     });
 
     if (!user || !user.talkTermsAccepted || !user.talkNickname) {
-      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before replying', content);
+      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before replying', content, userId);
       return;
     }
 
@@ -754,7 +765,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     // own pending/flagged note. Unknown ids used to 500 on the FK.
     const parentNote = await prisma.talkNote.findUnique({ where: { id: req.params.noteId as string } });
     if (!parentNote || (parentNote.status !== TalkStatus.APPROVED && parentNote.userId !== userId)) {
-      sendTalkError(res, 404, 'Note not found', content);
+      sendTalkError(res, 404, 'Note not found', content, userId);
       return;
     }
 
@@ -820,7 +831,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     });
   } catch (err) {
     console.error('Error creating reply:', err);
-    sendTalkError(res, 500, 'Failed to add reply', (req.body as { content?: unknown })?.content);
+    sendTalkError(res, 500, 'Failed to add reply', (req.body as { content?: unknown })?.content, req.user?.sub);
   }
 });
 

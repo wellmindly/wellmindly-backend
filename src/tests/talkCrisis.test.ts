@@ -23,6 +23,9 @@ vi.mock('../lib/prisma', () => ({
   },
 }));
 
+const mockSendEmail = vi.fn().mockResolvedValue(true);
+vi.mock('../utils/mailer', async (orig) => ({ ...(await orig<any>()), sendEmail: (a: any) => mockSendEmail(a) }));
+
 import app from '../app';
 
 const token = jwt.sign(
@@ -137,5 +140,95 @@ describe('TalkMindly: a crisis post that cannot be saved still gets the crisis r
     expect(r2.status).toBe(500);
     expect(r2.body.isCrisis).toBe(true);
     err.mockRestore();
+  });
+});
+
+describe('TalkMindly: a crisis submission rejected by validation still gets the crisis response and a team alert', () => {
+  const crisisText = 'I want to die ';
+  const send = (path: string, body: unknown) =>
+    request(app).post(path).set('Authorization', `Bearer ${token}`).send(body as object);
+  const NOTE = '/api/talk/rooms/room-1/notes';
+  const REPLY = '/api/talk/notes/note-1/replies';
+
+  it('note over 280 chars with a crisis phrase is kept, flagged, and carries isCrisis (not a 400)', async () => {
+    const res = await postNote(crisisText + 'x'.repeat(400));
+    expect(res.status).toBe(201);
+    expect(res.body.isCrisis).toBe(true);
+    expect(res.body.message).toBeTruthy();
+    expect(mockNoteCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('reply over 500 chars with a crisis phrase is kept and carries isCrisis', async () => {
+    const res = await postReply(crisisText + 'x'.repeat(700));
+    expect(res.status).toBe(201);
+    expect(res.body.isCrisis).toBe(true);
+  });
+
+  it('profanity plus a crisis phrase goes down the crisis path, not the profanity 400', async () => {
+    const res = await postNote('fuck, I want to die');
+    expect(res.status).toBe(201);
+    expect(res.body.isCrisis).toBe(true);
+  });
+
+  it('non-string content holding a crisis phrase: 400 with isCrisis, reason, message and one alert', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    for (const [path, body] of [[NOTE, { content: ['I want to die'] }], [REPLY, { content: { text: 'I want to kill myself' } }]] as const) {
+      mockSendEmail.mockClear();
+      prisma.auditLog.create.mockClear();
+      prisma.auditLog.findFirst.mockResolvedValueOnce(null);
+      const res = await send(path, body);
+      expect(res.status, path).toBe(400);
+      expect(res.body.isCrisis, path).toBe(true);
+      expect(res.body.reason, path).toMatch(/next page/);
+      expect(res.body.message, path).toMatch(/next page/);
+      await vi.waitFor(() => expect(mockSendEmail).toHaveBeenCalledTimes(1));
+      expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('TALK_CRISIS_UNSAVED');
+      expect(JSON.stringify(mockSendEmail.mock.calls[0][0])).not.toMatch(/die|kill/i);
+    }
+  });
+
+  it('the unsaved-crisis alert is deduped (an existing recent audit row means no second email)', async () => {
+    mockSendEmail.mockClear();
+    const res = await send(NOTE, { content: ['I want to die'] });
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('no peer profile + crisis alerts the team too', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    mockSendEmail.mockClear();
+    prisma.user.findUnique.mockResolvedValueOnce({ talkTermsAccepted: false, talkNickname: null, talkAvatar: null });
+    prisma.auditLog.findFirst.mockResolvedValueOnce(null);
+    const res = await postNote('I want to kill myself');
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBe(true);
+    await vi.waitFor(() => expect(mockSendEmail).toHaveBeenCalledTimes(1));
+  });
+
+  it('controls: empty, whitespace, over-length and profanity-only non-crisis stay plain 400s with no crisis fields and no alert', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    mockSendEmail.mockClear();
+    prisma.auditLog.findFirst.mockResolvedValue(null);
+    const cases: [string, unknown][] = [
+      [NOTE, { content: '' }],
+      [NOTE, { content: '   \n ' }],
+      [NOTE, { content: 'a'.repeat(281) }],
+      [NOTE, { content: 'fuck this' }],
+      [NOTE, { content: ['exams are stressful'] }],
+      [REPLY, { content: 'b'.repeat(501) }],
+      [REPLY, { content: 'what the fuck' }],
+      [REPLY, {}],
+    ];
+    for (const [path, body] of cases) {
+      const res = await send(path, body);
+      expect(res.status, JSON.stringify(body).slice(0, 30)).toBe(400);
+      expect(res.body.isCrisis).toBeUndefined();
+      expect(res.body.reason).toBeUndefined();
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    prisma.auditLog.findFirst.mockResolvedValue({ id: 'already-notified' });
   });
 });
