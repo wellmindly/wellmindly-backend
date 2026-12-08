@@ -115,7 +115,7 @@
     "name": "988 Lifeline Chat",
     "description": "Free, confidential 24/7 online chat with the 988 Suicide & Crisis Lifeline (formerly the National Suicide Prevention Lifeline) at https://988lifeline.org/chat. Spanish-language support and options for deaf and hard of hearing people are available.",
     "phone": "Online Support",
-    "website": "https://988lifeline.org/chat",
+    "website": "https://chat.988lifeline.org/",
     "category": "Crisis & Suicide Support",
     "country": "United States"
   },
@@ -131,7 +131,7 @@
     "name": "988 Lifeline en Español",
     "description": "Línea 988 de Prevención del Suicidio y Crisis: llame al 988 y oprima 2 para hablar en español (24/7, gratis y confidencial).",
     "phone": "988",
-    "website": "https://988lifeline.org/es/",
+    "website": "https://988lifeline.org/es/inicio/",
     "category": "Crisis & Suicide Support",
     "country": "United States"
   },
@@ -163,15 +163,7 @@
     "name": "Crisis Text Line",
     "description": "The Crisis Text Line (crisistextline.org) is the only 24/7, nationwide crisis-intervention text-message hotline. Text HOME to 741741 from anywhere in the United States - free and confidential.",
     "phone": "Online Support",
-    "website": "https://crisistextline.org/",
-    "category": "Crisis & Suicide Support",
-    "country": "United States"
-  },
-  {
-    "name": "Samaritans USA",
-    "description": "Samaritans USA (http://www.samaritansusa.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout the United States.",
-    "phone": "Online Support",
-    "website": "http://www.samaritansusa.org/",
+    "website": "https://www.crisistextline.org/",
     "category": "Crisis & Suicide Support",
     "country": "United States"
   },
@@ -195,7 +187,7 @@
     "name": "TrevorChat",
     "description": "TrevorChat can be found at https://www.thetrevorproject.org/get-help-now/",
     "phone": "Online Support",
-    "website": "https://www.thetrevorproject.org/get-help-now/",
+    "website": "https://www.thetrevorproject.org/get-help/",
     "category": "Crisis & Suicide Support",
     "country": "United States"
   },
@@ -203,7 +195,7 @@
     "name": "Trans Lifeline",
     "description": "The Trans Lifeline (https://www.translifeline.org/) is a nonprofit organization that is created by and for the transgender community, providing crisis intervention hotlines, staffed by transgender individuals, available in the United States and Canada. The hotline can be reached at 1-877-565-8860.",
     "phone": "1-877-565-8860",
-    "website": "https://www.translifeline.org/",
+    "website": "https://translifeline.org/",
     "category": "LGBTQ+ Support",
     "country": "United States"
   },
@@ -283,7 +275,7 @@
     "name": "Zelfmoordlijn 1813 (webchat)",
     "description": "Zelfmoordlijn 1813 limited webchat can be found at https://www.zelfmoord1813.be/chat-met-zelfmoordlijn-1813.",
     "phone": "Online Support",
-    "website": "https://www.zelfmoord1813.be/chat-met-zelfmoordlijn-1813",
+    "website": "https://www.zelfmoord1813.be/ik-heb-hulp-nodig/chat-met-de-zelfmoordlijn",
     "category": "Crisis & Suicide Support",
     "country": "Belgium"
   },
@@ -299,7 +291,7 @@
     "name": "Center for the Prevention of Suicide (website & forum)",
     "description": "The Center for the Prevention of Suicide website and Forum can be found at https://www.preventionsuicide.be/fr/j-ai-besoin-d-aide.html.",
     "phone": "Online Support",
-    "website": "https://www.preventionsuicide.be/fr/j-ai-besoin-d-aide.html",
+    "website": "https://www.preventionsuicide.be/",
     "category": "Crisis & Suicide Support",
     "country": "Belgium"
   },
@@ -323,7 +315,7 @@
     "name": "Centro de Valorização da Vida",
     "description": "Centro de Valorização da Vida (https://www.cvv.org.br/) is an emotional and suicidal prevention support NGO founded in 1962 in São Paulo, Brazil, and recognized as Federal Public Utility in 1973. It offers voluntary and free support, with all communications being confidential. Contacts can be made through the phone number 141 (available 24/7), personally (in one of the 72 centres around the country), chat (via their website), VoIP (via Skype) and e-mail.",
     "phone": "141",
-    "website": "https://www.cvv.org.br/",
+    "website": "https://cvv.org.br/",
     "category": "Crisis & Suicide Support",
     "country": "Brazil"
   },
@@ -355,7 +347,7 @@
     "name": "Canada Suicide Prevention Service",
     "description": "Canada Suicide Prevention Service can be reached at 1-833-456-4566 or 45645 (Text, 4 p.m. to midnight ET only) (http://www.crisisservicescanada.ca/) nationwide suicide prevention and support network.",
     "phone": "1-833-456-4566",
-    "website": "http://www.crisisservicescanada.ca/",
+    "website": "https://988.ca/",
     "category": "Crisis & Suicide Support",
     "country": "Canada"
   },
@@ -363,7 +355,7 @@
     "name": "Crisis Text Line",
     "description": "Crisis Text Line powered by Kids Help Phone (crisistextline.ca) is a free, confidential 24/7 national crisis-intervention text-message service. It can be reached by texting HOME (English) or PARLER (French) to 686868.",
     "phone": "Online Support",
-    "website": "http://crisistextline.ca/",
+    "website": "https://kidshelpphone.ca/need-help-now-text-us/",
     "category": "Youth Support",
     "country": "Canada"
   },
@@ -371,7 +363,7 @@
     "name": "Trans Lifeline",
     "description": "Trans Lifeline (https://www.translifeline.org/) is a toll-free crisis hotline available in the United States and in Canada for transgender people staffed by transgender people. It can be reached at 1-877-330-6366.",
     "phone": "1-877-330-6366",
-    "website": "https://www.translifeline.org/",
+    "website": "https://translifeline.org/",
     "category": "LGBTQ+ Support",
     "country": "Canada"
   },
@@ -435,7 +427,7 @@
     "name": "Shanghai Mental Health Center",
     "description": "Shanghai Mental Health Center (http://www.smhc.org.cn) serves as a mental health clinic as well as teaching, researching and planning mental health prevention throughout China. They can be reached at 021–64387250.",
     "phone": "02164387250",
-    "website": "http://www.smhc.org.cn",
+    "website": "https://www.smhc.org.cn/",
     "category": "Mental Health",
     "country": "China"
   },
@@ -496,18 +488,10 @@
     "country": "Denmark"
   },
   {
-    "name": "Teléfono Amigo",
-    "description": "Teléfono Amigo (http://www.telefonoamigo.org/) is available every day from 09h to 13h and from 15h to 23h. Their hotlines can be called nationwide.",
-    "phone": "Online Support",
-    "website": "http://www.telefonoamigo.org/",
-    "category": "Crisis & Suicide Support",
-    "country": "Ecuador"
-  },
-  {
     "name": "BeFrienders in Cairo, Egypt",
     "description": "https://befrienderscairo.com/, BeFrienders in Cairo, Egypt, along with their two hotlines: 762 1602, 762 1603 and 762 2381.",
     "phone": "7621602",
-    "website": "https://befrienderscairo.com/",
+    "website": "",
     "category": "Crisis & Suicide Support",
     "country": "Egypt"
   },
@@ -555,7 +539,7 @@
     "name": "SOS Suicide Phénix",
     "description": "SOS Suicide Phénix: 01 40 44 46 45 (schedule) : suicide prevention through listening and hospitality (volunteers).",
     "phone": "0140444645",
-    "website": "https://www.sos-suicide-phenix.org/",
+    "website": "https://sos-suicide-phenix.org/",
     "category": "Crisis & Suicide Support",
     "country": "France"
   },
@@ -571,7 +555,7 @@
     "name": "La Croix Rouge Ecoute",
     "description": "La Croix Rouge Ecoute : 0 800 858 858 : psychological support online, anonymous and free (volunteers).",
     "phone": "0800858858",
-    "website": "http://www.croix-rouge.fr/Nos-actions/Action-sociale/Ecoute-acces-aux-droits/Telephonie-sociale",
+    "website": "https://www.croix-rouge.fr/soutien-psychosocial-par-telephone",
     "category": "Crisis & Suicide Support",
     "country": "France"
   },
@@ -595,7 +579,7 @@
     "name": "Police (Emergency)",
     "description": "100 is the Police emergency number. (http://www.astynomia.gr)",
     "phone": "100",
-    "website": "http://www.astynomia.gr",
+    "website": "https://www.astynomia.gr/",
     "category": "Crisis & Suicide Support",
     "country": "Greece"
   },
@@ -712,14 +696,6 @@
     "country": "Indonesia"
   },
   {
-    "name": "Online",
-    "description": "Online: By registering at Moshaver.behzisti.ir",
-    "phone": "Online Support",
-    "website": "http://Moshaver.behzisti.ir",
-    "category": "Crisis & Suicide Support",
-    "country": "Iran"
-  },
-  {
     "name": "In person",
     "description": "In person: ‌‌By finding the closest location in The Iran National Organization of Well-Being website.",
     "phone": "Online Support",
@@ -771,7 +747,7 @@
     "name": "Servizio per la Prevenzione del Suicidio (SPS)",
     "description": "Servizio per la Prevenzione del Suicidio (SPS) (http://www.prevenireilsuicidio.it/) ) is a suicide prevention helpline whose mission is to give psychological and emotional support to anyone in suicidal crisis or to anyone who lost a dear one for suicide, through a confidential listening from an equipe of doctors, psychologists and volunteers . The helpline is operating from 9.30 am till 4.30 pm, from Monday to Friday, and it can be reached from all regions of Italy.",
     "phone": "Online Support",
-    "website": "http://www.prevenireilsuicidio.it/",
+    "website": "https://www.prevenireilsuicidio.it/",
     "category": "Crisis & Suicide Support",
     "country": "Italy"
   },
@@ -787,7 +763,7 @@
     "name": "Telefono Amico",
     "description": "Telefono Amico (http://www.telefonoamico.it) provides services everyday from 10am to 12am by calling 199284284.",
     "phone": "199284284",
-    "website": "http://www.telefonoamico.it/",
+    "website": "https://www.telefonoamico.it/",
     "category": "Crisis & Suicide Support",
     "country": "Italy"
   },
@@ -939,7 +915,7 @@
     "name": "Jaunimo linija (Youth Line)",
     "description": "Jaunimo linija (Youth Line): Free, confidential and anonymous emotional support line for those struggling with daily issues, emotional distress or at risk of suicide. Help is being provided by Phone 8 800 28888 (24/7), email or chat online here (Mon-Sat, 6 PM - 10 PM)",
     "phone": "880028888",
-    "website": "https://www.jaunimolinija.lt/",
+    "website": "https://jaunimolinija.lt/",
     "category": "Youth Support",
     "country": "Lithuania"
   },
@@ -955,7 +931,7 @@
     "name": "Befrienders",
     "description": "Befrienders (https://www.befrienders.org.my) offers a 24/7, confidential hotline, which can be reached at 03-79568144 or 03-79568145.",
     "phone": "03-79568144",
-    "website": "https://www.befrienders.org.my",
+    "website": "https://befrienders.org.my/",
     "category": "Crisis & Suicide Support",
     "country": "Malaysia"
   },
@@ -979,7 +955,7 @@
     "name": "SAPTEL",
     "description": "SAPTEL (https://www.saptel.org.mx/index.html) is an independent care provider subsidized by the Mexican red cross. It can be reached at (55) 5259-8121. SAPTEL has been active since 2000. It is totally free and they are available 24 hours a day, 365 days a year. Provides crisis dialogue or treatment for anything related to mental health crisis.",
     "phone": "5552598121",
-    "website": "https://www.saptel.org.mx/index.html",
+    "website": "https://www.saptel.org.mx/",
     "category": "Mental Health",
     "country": "Mexico"
   },
@@ -1027,7 +1003,7 @@
     "name": "113Online (webchat)",
     "description": "113Online Webchat can be found at https://www.113.nl/ik-denk-aan-zelfmoord/hulplijn.",
     "phone": "Online Support",
-    "website": "https://www.113.nl/ik-denk-aan-zelfmoord/crisislijn",
+    "website": "https://www.113.nl/heb-je-nu-hulp-nodig/hulplijn",
     "category": "Crisis & Suicide Support",
     "country": "Netherlands"
   },
@@ -1075,7 +1051,7 @@
     "name": "In Touch Community Services",
     "description": "In Touch Community Services 24/7 Crisis Hotline: 8893 7603 (02) 8893 7603, 800 1123 0917 800 1123 or 893 8944 0922 893 8944",
     "phone": "02 8893-7603",
-    "website": "https://www.in-touch.org/",
+    "website": "https://in-touch.org/",
     "category": "Crisis & Suicide Support",
     "country": "Philippines"
   },
@@ -1179,7 +1155,7 @@
     "name": "Free psychological help online",
     "description": "Free psychological help online: http://migsovet.ru/",
     "phone": "Online Support",
-    "website": "http://migsovet.ru/",
+    "website": "https://migsovet.ru/",
     "category": "Crisis & Suicide Support",
     "country": "Russia"
   },
@@ -1211,7 +1187,7 @@
     "name": "Samaritans of Singapore",
     "description": "The Samaritans of Singapore (https://sos.org.sg/) is the only 24-hour, toll-free, confidential suicide prevention hotline in Singapore, for anyone having difficulty coping during a crisis, who are thinking of suicide or affected by suicide.\"",
     "phone": "Online Support",
-    "website": "https://sos.org.sg/",
+    "website": "https://www.sos.org.sg/",
     "category": "Crisis & Suicide Support",
     "country": "Singapore"
   },
@@ -1283,7 +1259,7 @@
     "name": "Teléfono de la Esperanza",
     "description": "Teléfono de la Esperanza (https://www.telefonodelaesperanza.org) offers a listening line for callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 717 003 717.",
     "phone": "717003717",
-    "website": "https://www.telefonodelaesperanza.org/",
+    "website": "https://telefonodelaesperanza.org/",
     "category": "Crisis & Suicide Support",
     "country": "Spain"
   },
@@ -1392,14 +1368,6 @@
     "country": "Ukraine"
   },
   {
-    "name": "National Suicide Prevention Helpline UK",
-    "description": "National Suicide Prevention Helpline UK is a helpline offering a supportive listening service to anyone with thoughts of suicide throughout the UK and is open 24/7. This helpline is founded by the charity Suicide Prevention Bristol https://www.spbristol.org/",
-    "phone": "Online Support",
-    "website": "http://nsphuk.org",
-    "category": "Crisis & Suicide Support",
-    "country": "England"
-  },
-  {
     "name": "Samaritans",
     "description": "Samaritans (https://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout the United Kingdom. They provide a 24/7, toll-free crisis line, as well as local branches.",
     "phone": "Online Support",
@@ -1443,7 +1411,7 @@
     "name": "CALM webchat can be",
     "description": "CALM webchat can be found at https://www.thecalmzone.net/help/get-help/ (available every day from 5PM to midnight).",
     "phone": "Online Support",
-    "website": "https://www.thecalmzone.net/help/get-help/",
+    "website": "https://www.thecalmzone.net/get-support",
     "category": "Crisis & Suicide Support",
     "country": "England"
   },
