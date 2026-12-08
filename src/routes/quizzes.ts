@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { generateCheckinInsight, generateQuizFeedback, generateResultInsight, getGeminiClient, isCheckinTitle, parseStoredClassification, type QuizFeedback } from '../utils/ai';
-import { buildInsightInput, consumeInsightBudget, getOrGenerateInsight, hasCachedInsight } from '../services/resultInsight';
+import { buildInsightInput, insightKindForTitle, consumeInsightBudget, getOrGenerateInsight, hasCachedInsight } from '../services/resultInsight';
 import { bandFor, bandForPercent, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
 
 const router = Router();
@@ -73,22 +73,24 @@ async function generateSubmitFeedback(a: {
   title: string;
   maxScore: number;
   overallScore: number;
-  label: string;
   answers: unknown;
   deadlineAt: number;
 }): Promise<QuizFeedback | null> {
   if (isCheckinTitle(a.title)) {
-    const lowBand = /heavy|low|demanding|rough/i.test(a.label);
-    const ans = a.answers;
-    const line = await generateCheckinInsight(
-      a.title,
-      a.label || 'Completed',
-      lowBand,
-      ans && typeof ans === 'object' && !Array.isArray(ans) ? (ans as any).scores : undefined,
-      !/emotional/i.test(a.title),
-      a.deadlineAt
-    );
-    return { headline: '', narrative: '', tip: '', insights: line ? [line] : [], bandSafe: true };
+    // The app shows fixed copy for the band. The AI may add one line, but only
+    // for a known check-in in a lighter band, from whitelisted dimensions, with
+    // a label the server derives from the score (never the client's).
+    const empty: QuizFeedback = { headline: '', narrative: '', tip: '', insights: [], bandSafe: true };
+    if (!getGeminiClient()) return empty;
+    const kind = insightKindForTitle(a.title);
+    if (kind !== 'wellbeing' && kind !== 'emotional') return empty;
+    const gate = buildInsightInput({ title: a.title, maxScore: a.maxScore }, a.overallScore, a.answers);
+    if (!gate.ok) return empty; // support-first band, crisis text, or unusable answers
+    const band = bandFor(a.overallScore);
+    const bandLabel = kind === 'wellbeing' ? band.label : 'Middle or better';
+    const lowBand = kind === 'wellbeing' ? band.id !== 'steady' : true;
+    const line = await generateCheckinInsight(gate.input, bandLabel, lowBand, a.deadlineAt);
+    return { ...empty, insights: line ? [line] : [] };
   }
   if (!getGeminiClient()) return null;
   const gate = buildInsightInput({ title: a.title, maxScore: a.maxScore }, a.overallScore, a.answers);
@@ -327,7 +329,6 @@ router.post(
           title: quiz?.title || quizTitle || '',
           maxScore: quiz?.maxScore || (typeof maxScore === 'number' ? maxScore : 100),
           overallScore,
-          label: classification || '',
           answers: req.body?.answers,
           deadlineAt,
         }),

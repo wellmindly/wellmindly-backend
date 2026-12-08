@@ -56,19 +56,14 @@ export function isCheckinTitle(title?: string | null): boolean {
  * writes something that reads upbeat for a low band.
  */
 export async function generateCheckinInsight(
-  quizTitle: string,
+  /** From buildInsightInput: fixed quiz name, whitelisted dimensions, no client text. */
+  input: ResultInsightInput,
+  /** Fixed label chosen by the server from the score, never the client's. */
   bandLabel: string,
   lowBand: boolean,
-  dimensions: Record<string, number> | undefined,
-  higherIsHarder: boolean,
   deadlineAt?: number
 ): Promise<string | null> {
   if (!genAI) return null;
-  const dims = dimensions
-    ? Object.entries(dimensions)
-        .map(([k, v]) => `${k}: ${Math.round(Number(v))}/100`)
-        .join(', ')
-    : 'not available';
   const systemInstruction = `You write ONE sentence (max 22 words) for a student who just finished a short check-in.
 The score band has already been decided and is shown to them separately. You must stay consistent with it.
 - Never contradict the band. If the band is low or heavy, do NOT say they are doing well, positive, sunny, great, or similar.
@@ -76,12 +71,15 @@ The score band has already been decided and is shown to them separately. You mus
 - No diagnosis, no advice, no questions, no exclamation marks, no em dashes, no emojis.
 - Never use: journey, wellness, mental health, transform, empower, resilience.
 Return JSON: {"insight": "..."}`;
-  const prompt = `Check-in: ${quizTitle}
+  const prompt = `Check-in: ${input.quizTitle}
 Band: ${bandLabel}
-Dimension scores (${higherIsHarder ? 'higher means it bothered them more often' : 'higher means it felt better'}): ${dims}`;
+How to read the results: ${input.scaleNote}
+Dimensions (most to least):
+${input.dimensions.map((d) => `- ${d.name}: ${d.detail}`).join('\n')}`;
   for (const modelName of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
     const remaining = deadlineAt === undefined ? Infinity : deadlineAt - Date.now();
     if (remaining < 1000) break;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const model = genAI.getGenerativeModel({
         model: modelName,
@@ -90,7 +88,9 @@ Dimension scores (${higherIsHarder ? 'higher means it bothered them more often' 
       });
       const result = (await Promise.race([
         model.generateContent(prompt),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini API call timed out')), Math.min(6000, remaining))),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Gemini API call timed out')), Math.min(6000, remaining));
+        }),
       ])) as any;
       const parsed = JSON.parse(result.response.text() || '{}');
       const line = typeof parsed.insight === 'string' ? parsed.insight.trim() : '';
@@ -101,7 +101,10 @@ Dimension scores (${higherIsHarder ? 'higher means it bothered them more often' 
       }
       return line.replace(/\s*[—–]\s*/g, ', ');
     } catch (error: any) {
-      console.warn(`[aiFeedback] check-in insight via ${modelName} failed:`, error?.message || error);
+      // Status or name only: the error text can echo request content.
+      console.warn(`[aiFeedback] check-in insight via ${modelName} failed (${error?.status || error?.name || 'error'})`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return null;
