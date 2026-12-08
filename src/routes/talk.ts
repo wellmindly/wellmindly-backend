@@ -36,6 +36,21 @@ function prepareContent(raw: unknown, max: number, tooLongMessage: string): Prep
   return { ok: true, content: raw };
 }
 
+// Error responses for a post that could not be saved still carry the crisis
+// signal when the text was a crisis, so the student sees the helplines modal
+// (TalkMindlyTab reads err.response.data.isCrisis and .reason) instead of only
+// "set up your profile" or "failed to post".
+const CRISIS_ERROR_REASON =
+  "It sounds like you're going through something really hard. Your message wasn't posted, but you don't have to wait for the board: the people on the next page can talk to you today.";
+function sendTalkError(res: Response, status: number, error: string, raw: unknown): void {
+  const body: { error: string; isCrisis?: true; reason?: string } = { error };
+  if (detectCrisis(raw).isCrisis) {
+    body.isCrisis = true;
+    body.reason = CRISIS_ERROR_REASON;
+  }
+  res.status(status).json(body);
+}
+
 function cleanReason(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 500) : null;
 }
@@ -597,7 +612,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     });
 
     if (!user || !user.talkTermsAccepted || !user.talkNickname) {
-      res.status(400).json({ error: 'You must accept the terms and set up your peer profile before posting' });
+      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before posting', content);
       return;
     }
 
@@ -605,7 +620,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     // insert, where an unknown room used to surface as a 500 from the FK.
     const room = await prisma.talkRoom.findUnique({ where: { id: req.params.roomId as string } });
     if (!room || !room.isActive) {
-      res.status(404).json({ error: 'Room not found' });
+      sendTalkError(res, 404, 'Room not found', content);
       return;
     }
 
@@ -697,7 +712,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     });
   } catch (err) {
     console.error('Error creating note:', err);
-    res.status(500).json({ error: 'Failed to drop note' });
+    sendTalkError(res, 500, 'Failed to drop note', (req.body as { content?: unknown })?.content);
   }
 });
 
@@ -731,7 +746,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     });
 
     if (!user || !user.talkTermsAccepted || !user.talkNickname) {
-      res.status(400).json({ error: 'You must accept the terms and set up your peer profile before replying' });
+      sendTalkError(res, 400, 'You must accept the terms and set up your peer profile before replying', content);
       return;
     }
 
@@ -739,7 +754,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     // own pending/flagged note. Unknown ids used to 500 on the FK.
     const parentNote = await prisma.talkNote.findUnique({ where: { id: req.params.noteId as string } });
     if (!parentNote || (parentNote.status !== TalkStatus.APPROVED && parentNote.userId !== userId)) {
-      res.status(404).json({ error: 'Note not found' });
+      sendTalkError(res, 404, 'Note not found', content);
       return;
     }
 
@@ -805,7 +820,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     });
   } catch (err) {
     console.error('Error creating reply:', err);
-    res.status(500).json({ error: 'Failed to add reply' });
+    sendTalkError(res, 500, 'Failed to add reply', (req.body as { content?: unknown })?.content);
   }
 });
 

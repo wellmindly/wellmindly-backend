@@ -93,3 +93,49 @@ describe('TalkMindly: crisis detection runs before the profanity filter', () => 
     }
   });
 });
+
+describe('TalkMindly: a crisis post that cannot be saved still gets the crisis response', () => {
+  beforeEach(() => {
+    mockNoteCreate.mockReset();
+    mockReplyCreate.mockReset();
+  });
+
+  it('no peer profile yet: 400 with isCrisis and a reason', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    prisma.user.findUnique.mockResolvedValueOnce({ talkTermsAccepted: false, talkNickname: null, talkAvatar: null });
+    const res = await postNote('I want to kill myself');
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBe(true);
+    expect(res.body.reason).toMatch(/next page/);
+    expect(mockNoteCreate).not.toHaveBeenCalled();
+  });
+
+  it('no peer profile, ordinary text: no crisis fields', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    prisma.user.findUnique.mockResolvedValueOnce({ talkTermsAccepted: false, talkNickname: null, talkAvatar: null });
+    const res = await postNote('exams are stressful');
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBeUndefined();
+  });
+
+  it('inactive room: 404 with isCrisis', async () => {
+    const prisma = (await import('../lib/prisma')).default as any;
+    prisma.talkRoom.findUnique.mockResolvedValueOnce(null);
+    const res = await postNote('I want to die');
+    expect(res.status).toBe(404);
+    expect(res.body.isCrisis).toBe(true);
+  });
+
+  it('database error on save: 500 with isCrisis (note and reply)', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockNoteCreate.mockRejectedValueOnce(new Error('db down'));
+    const res = await postNote('I want to die');
+    expect(res.status).toBe(500);
+    expect(res.body.isCrisis).toBe(true);
+    mockReplyCreate.mockRejectedValueOnce(new Error('db down'));
+    const r2 = await postReply('going to kill myself');
+    expect(r2.status).toBe(500);
+    expect(r2.body.isCrisis).toBe(true);
+    err.mockRestore();
+  });
+});
