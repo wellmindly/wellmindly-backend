@@ -7,6 +7,95 @@ import { bandFor, bandForPercent, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
 
 const router = Router();
 
+/** Longest the submit path waits for the AI (the app gives up at 15 s). */
+export const SUBMIT_AI_BUDGET_MS = 5000;
+/** A repeat of the same submit within this window is the same submit. */
+export const SUBMIT_DEDUPE_WINDOW_MS = 2 * 60 * 1000;
+
+/** Resolves with the promise's value, or null if it takes longer than `ms` or fails. */
+function withDeadline<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  const safe = p.catch((err: any) => {
+    console.error('Failed to generate AI feedback:', err?.name || 'error');
+    return null;
+  });
+  return Promise.race([safe, timeout]).finally(() => clearTimeout(timer));
+}
+
+function stableStringify(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(o[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/**
+ * The same student's saved result for the same quiz, score, label and answers
+ * in the last couple of minutes, if any. No schema change: compares the
+ * stored answers.
+ */
+async function findRecentDuplicate(
+  userId: string,
+  quizId: string,
+  overallScore: number,
+  label: string,
+  answers: unknown
+) {
+  const recent = await prisma.quizResult.findMany({
+    where: { userId, quizId, completedAt: { gte: new Date(Date.now() - SUBMIT_DEDUPE_WINDOW_MS) } },
+    orderBy: { completedAt: 'desc' },
+    take: 10,
+    include: { quiz: { select: { title: true, category: true } } },
+  });
+  const want = stableStringify(answers ?? null);
+  return (
+    recent.find((r) => {
+      if (r.overallScore !== overallScore) return false;
+      const p = parseStoredClassification(r.classification);
+      return p.classification === label && stableStringify(p.answers ?? null) === want;
+    }) ?? null
+  );
+}
+
+/**
+ * AI text for a fresh submit. Check-ins get one band-safe line (the app shows
+ * fixed copy per band: frontend-student/src/lib/checkinCopy.ts). Other known
+ * quizzes get feedback written from whitelisted dimension levels only
+ * (buildInsightInput); unknown quizzes, heavier bands and anything that trips
+ * the crisis detector get none. Nothing the client typed reaches a prompt.
+ */
+async function generateSubmitFeedback(a: {
+  title: string;
+  maxScore: number;
+  overallScore: number;
+  label: string;
+  answers: unknown;
+  deadlineAt: number;
+}): Promise<QuizFeedback | null> {
+  if (isCheckinTitle(a.title)) {
+    const lowBand = /heavy|low|demanding|rough/i.test(a.label);
+    const ans = a.answers;
+    const line = await generateCheckinInsight(
+      a.title,
+      a.label || 'Completed',
+      lowBand,
+      ans && typeof ans === 'object' && !Array.isArray(ans) ? (ans as any).scores : undefined,
+      !/emotional/i.test(a.title),
+      a.deadlineAt
+    );
+    return { headline: '', narrative: '', tip: '', insights: line ? [line] : [], bandSafe: true };
+  }
+  if (!getGeminiClient()) return null;
+  const gate = buildInsightInput({ title: a.title, maxScore: a.maxScore }, a.overallScore, a.answers);
+  if (!gate.ok) return null;
+  return generateQuizFeedback(gate.input, a.deadlineAt);
+}
+
 /**
  * GET /api/quizzes/:id/questions
  *
@@ -214,51 +303,42 @@ router.post(
       // It was unreachable for the five-question instrument (its max IS 15) and
       // it was a diagnosis either way, so it is gone rather than rescored.
 
-      let storedClassification = classification || 'Completed';
-      let aiFeedbackResult: QuizFeedback | null = null;
+      const labelForStore = classification || 'Completed';
+      const submittedAnswers = req.body.answers || req.body.scores || req.body || null;
 
-      // Call Gemini if API key is present
-      try {
-        const titleForAi = quiz?.title || quizTitle || '';
-        if (isCheckinTitle(titleForAi)) {
-          // Check-ins: the app shows fixed copy for the score band
-          // (frontend-student/src/lib/checkinCopy.ts). Gemini used to write the
-          // headline from "Strongest: <dimension>" and told a student at 12/30
-          // they were "feeling pretty good". Now it may add one observation,
-          // written knowing the band, and nothing else.
-          const label = classification || '';
-          const lowBand = /heavy|low|demanding|rough/i.test(label);
-          const answers = req.body?.answers;
-          const line = await generateCheckinInsight(
-            titleForAi,
-            label || 'Completed',
-            lowBand,
-            answers && typeof answers === 'object' && !Array.isArray(answers) ? answers.scores : undefined,
-            !/emotional/i.test(titleForAi)
-          );
-          aiFeedbackResult = { headline: '', narrative: '', tip: '', insights: line ? [line] : [], bandSafe: true };
-        } else {
-        const aiFeedback = await generateQuizFeedback(
-          quiz?.title || quizTitle || 'Self-reflection Test',
-          quizCategory || 'General',
-          overallScore,
-          quiz?.maxScore || maxScore || 100,
-          classification || 'Completed'
-        );
-
-        if (aiFeedback) {
-          aiFeedbackResult = aiFeedback;
-        }
-        }
-      } catch (aiErr) {
-        console.error('Failed to generate AI feedback:', aiErr);
+      // A retried identical submit (the app times out at 15 s and the student
+      // taps again) returns the row that was already saved instead of a copy.
+      const duplicate = await findRecentDuplicate(userId, quizId!, overallScore, labelForStore, submittedAnswers);
+      if (duplicate) {
+        const dup = parseStoredClassification(duplicate.classification);
+        res.status(200).json({
+          ...duplicate,
+          classification: dup.classification,
+          aiFeedback: dup.aiFeedback || null,
+        });
+        return;
       }
 
+      // The AI is a nice-to-have: wait for it for a short budget only, then
+      // save and answer with aiFeedback null (the app shows its fixed copy).
+      const deadlineAt = Date.now() + SUBMIT_AI_BUDGET_MS;
+      const aiFeedbackResult: QuizFeedback | null = await withDeadline(
+        generateSubmitFeedback({
+          title: quiz?.title || quizTitle || '',
+          maxScore: quiz?.maxScore || (typeof maxScore === 'number' ? maxScore : 100),
+          overallScore,
+          label: classification || '',
+          answers: req.body?.answers,
+          deadlineAt,
+        }),
+        SUBMIT_AI_BUDGET_MS
+      );
+
       // Always serialize to JSON string to record detailed answers
-      storedClassification = JSON.stringify({
+      const storedClassification = JSON.stringify({
         classification: classification || 'Completed',
         aiFeedback: aiFeedbackResult,
-        answers: req.body.answers || req.body.scores || req.body || null,
+        answers: submittedAnswers,
       });
 
       // Store values to the QuizResult database table using Prisma
