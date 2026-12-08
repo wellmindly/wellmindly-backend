@@ -32,7 +32,7 @@ const DIMENSIONS: Record<InsightKind, readonly string[]> = {
 const SCALE_NOTE: Record<InsightKind, string> = {
   strengths: 'Each dimension is a character strength; higher means it is more like the student.',
   bigfive: 'Each dimension is a personality trait; higher means it is more like the student.',
-  values: 'Each dimension is a value; the number is how many of 8 this-or-that choices went to it.',
+  values: 'Each dimension is a value; the number is how many of the student\'s this-or-that choices went to it (each value appears in a few of the pairs).',
   type: 'Each dimension is a style of strength; higher means it is more like the student.',
   emotional: 'Each dimension is about the last two weeks; higher means it felt better.',
   wellbeing:
@@ -142,9 +142,10 @@ export function buildInsightInput(
     for (const r of responses.slice(0, 40)) {
       if (typeof r === 'string' && allowed.has(r)) tally.set(r, (tally.get(r) ?? 0) + 1);
     }
+    const picks = Math.max(1, Math.min(40, responses.length));
     dims = DIMENSIONS.values.map((name) => {
       const n = tally.get(name) ?? 0;
-      return { name, value: n, detail: n === 0 ? 'never chosen' : `chosen ${n} of 8 times` };
+      return { name, value: n, detail: n === 0 ? 'never chosen' : `chosen ${n} of ${picks} choices` };
     });
   } else {
     const scores = a.scores && typeof a.scores === 'object' ? (a.scores as Record<string, unknown>) : {};

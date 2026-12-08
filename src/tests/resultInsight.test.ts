@@ -134,8 +134,22 @@ describe('POST /api/quizzes/:resultId/insight', () => {
     const res = await ask();
     expect(res.status).toBe(200);
     const dims = mockGenerate.mock.calls[0][0].dimensions;
-    expect(dims[0]).toEqual({ name: 'Growth', detail: 'chosen 4 of 8 times' });
+    expect(dims[0]).toEqual({ name: 'Growth', detail: 'chosen 4 of 8 choices' });
     expect(dims.find((d: any) => d.name === 'Security').detail).toBe('never chosen');
+  });
+
+  it('values: counts against the number of pairs answered (9-pair quiz)', async () => {
+    mockFindFirst.mockResolvedValue(
+      row('What matters most', 100, 100, {
+        top: ['Growth', 'Freedom'],
+        responses: ['Growth', 'Growth', 'Growth', 'Freedom', 'Freedom', 'Connection', 'Adventure', 'Security', 'Freedom'],
+      })
+    );
+    const res = await ask();
+    expect(res.status).toBe(200);
+    const dims = mockGenerate.mock.calls[0][0].dimensions;
+    expect(dims.find((d: any) => d.name === 'Growth')).toEqual({ name: 'Growth', detail: 'chosen 3 of 9 choices' });
+    expect(dims.find((d: any) => d.name === 'Connection')).toEqual({ name: 'Connection', detail: 'chosen 1 of 9 choices' });
   });
 
   it.each([
