@@ -113,7 +113,7 @@
   },
   {
     "name": "988 Lifeline Chat",
-    "description": "Free, confidential 24/7 online chat with the 988 Suicide & Crisis Lifeline (formerly the National Suicide Prevention Lifeline) at https://988lifeline.org/chat. Spanish-language support and options for deaf and hard of hearing people are available.",
+    "description": "Free, confidential 24/7 online chat with the 988 Suicide & Crisis Lifeline (formerly the National Suicide Prevention Lifeline) at https://chat.988lifeline.org/. Spanish-language support and options for deaf and hard of hearing people are available.",
     "phone": "Online Support",
     "website": "https://chat.988lifeline.org/",
     "category": "Crisis & Suicide Support",
@@ -185,7 +185,7 @@
   },
   {
     "name": "TrevorChat",
-    "description": "TrevorChat can be found at https://www.thetrevorproject.org/get-help-now/",
+    "description": "TrevorChat can be found at https://www.thetrevorproject.org/get-help//",
     "phone": "Online Support",
     "website": "https://www.thetrevorproject.org/get-help/",
     "category": "Crisis & Suicide Support",
@@ -193,7 +193,7 @@
   },
   {
     "name": "Trans Lifeline",
-    "description": "The Trans Lifeline (https://www.translifeline.org/) is a nonprofit organization that is created by and for the transgender community, providing crisis intervention hotlines, staffed by transgender individuals, available in the United States and Canada. The hotline can be reached at 1-877-565-8860.",
+    "description": "The Trans Lifeline (https://translifeline.org/) is a nonprofit organization that is created by and for the transgender community, providing crisis intervention hotlines, staffed by transgender individuals, available in the United States and Canada. The hotline can be reached at 1-877-565-8860.",
     "phone": "1-877-565-8860",
     "website": "https://translifeline.org/",
     "category": "LGBTQ+ Support",
@@ -273,7 +273,7 @@
   },
   {
     "name": "Zelfmoordlijn 1813 (webchat)",
-    "description": "Zelfmoordlijn 1813 limited webchat can be found at https://www.zelfmoord1813.be/chat-met-zelfmoordlijn-1813.",
+    "description": "Zelfmoordlijn 1813 limited webchat can be found at https://www.zelfmoord1813.be/ik-heb-hulp-nodig/chat-met-de-zelfmoordlijn.",
     "phone": "Online Support",
     "website": "https://www.zelfmoord1813.be/ik-heb-hulp-nodig/chat-met-de-zelfmoordlijn",
     "category": "Crisis & Suicide Support",
@@ -289,7 +289,7 @@
   },
   {
     "name": "Center for the Prevention of Suicide (website & forum)",
-    "description": "The Center for the Prevention of Suicide website and Forum can be found at https://www.preventionsuicide.be/fr/j-ai-besoin-d-aide.html.",
+    "description": "The Center for the Prevention of Suicide website and Forum can be found at https://www.preventionsuicide.be/.",
     "phone": "Online Support",
     "website": "https://www.preventionsuicide.be/",
     "category": "Crisis & Suicide Support",
@@ -313,7 +313,7 @@
   },
   {
     "name": "Centro de Valorização da Vida",
-    "description": "Centro de Valorização da Vida (https://www.cvv.org.br/) is an emotional and suicidal prevention support NGO founded in 1962 in São Paulo, Brazil, and recognized as Federal Public Utility in 1973. It offers voluntary and free support, with all communications being confidential. Contacts can be made through the phone number 141 (available 24/7), personally (in one of the 72 centres around the country), chat (via their website), VoIP (via Skype) and e-mail.",
+    "description": "Centro de Valorização da Vida (https://cvv.org.br//) is an emotional and suicidal prevention support NGO founded in 1962 in São Paulo, Brazil, and recognized as Federal Public Utility in 1973. It offers voluntary and free support, with all communications being confidential. Contacts can be made through the phone number 141 (available 24/7), personally (in one of the 72 centres around the country), chat (via their website), VoIP (via Skype) and e-mail.",
     "phone": "141",
     "website": "https://cvv.org.br/",
     "category": "Crisis & Suicide Support",
@@ -345,7 +345,7 @@
   },
   {
     "name": "Canada Suicide Prevention Service",
-    "description": "Canada Suicide Prevention Service can be reached at 1-833-456-4566 or 45645 (Text, 4 p.m. to midnight ET only) (http://www.crisisservicescanada.ca/) nationwide suicide prevention and support network.",
+    "description": "Canada Suicide Prevention Service can be reached at 1-833-456-4566 or 45645 (Text, 4 p.m. to midnight ET only) (https://988.ca/) nationwide suicide prevention and support network.",
     "phone": "1-833-456-4566",
     "website": "https://988.ca/",
     "category": "Crisis & Suicide Support",
@@ -361,7 +361,7 @@
   },
   {
     "name": "Trans Lifeline",
-    "description": "Trans Lifeline (https://www.translifeline.org/) is a toll-free crisis hotline available in the United States and in Canada for transgender people staffed by transgender people. It can be reached at 1-877-330-6366.",
+    "description": "Trans Lifeline (https://translifeline.org/) is a toll-free crisis hotline available in the United States and in Canada for transgender people staffed by transgender people. It can be reached at 1-877-330-6366.",
     "phone": "1-877-330-6366",
     "website": "https://translifeline.org/",
     "category": "LGBTQ+ Support",
@@ -425,7 +425,7 @@
   },
   {
     "name": "Shanghai Mental Health Center",
-    "description": "Shanghai Mental Health Center (http://www.smhc.org.cn) serves as a mental health clinic as well as teaching, researching and planning mental health prevention throughout China. They can be reached at 021–64387250.",
+    "description": "Shanghai Mental Health Center (https://www.smhc.org.cn/) serves as a mental health clinic as well as teaching, researching and planning mental health prevention throughout China. They can be reached at 021–64387250.",
     "phone": "02164387250",
     "website": "https://www.smhc.org.cn/",
     "category": "Mental Health",
@@ -577,7 +577,7 @@
   },
   {
     "name": "Police (Emergency)",
-    "description": "100 is the Police emergency number. (http://www.astynomia.gr)",
+    "description": "100 is the Police emergency number. (https://www.astynomia.gr/)",
     "phone": "100",
     "website": "https://www.astynomia.gr/",
     "category": "Crisis & Suicide Support",
@@ -745,7 +745,7 @@
   },
   {
     "name": "Servizio per la Prevenzione del Suicidio (SPS)",
-    "description": "Servizio per la Prevenzione del Suicidio (SPS) (http://www.prevenireilsuicidio.it/) ) is a suicide prevention helpline whose mission is to give psychological and emotional support to anyone in suicidal crisis or to anyone who lost a dear one for suicide, through a confidential listening from an equipe of doctors, psychologists and volunteers . The helpline is operating from 9.30 am till 4.30 pm, from Monday to Friday, and it can be reached from all regions of Italy.",
+    "description": "Servizio per la Prevenzione del Suicidio (SPS) (https://www.prevenireilsuicidio.it//) ) is a suicide prevention helpline whose mission is to give psychological and emotional support to anyone in suicidal crisis or to anyone who lost a dear one for suicide, through a confidential listening from an equipe of doctors, psychologists and volunteers . The helpline is operating from 9.30 am till 4.30 pm, from Monday to Friday, and it can be reached from all regions of Italy.",
     "phone": "Online Support",
     "website": "https://www.prevenireilsuicidio.it/",
     "category": "Crisis & Suicide Support",
@@ -761,7 +761,7 @@
   },
   {
     "name": "Telefono Amico",
-    "description": "Telefono Amico (http://www.telefonoamico.it) provides services everyday from 10am to 12am by calling 199284284.",
+    "description": "Telefono Amico (https://www.telefonoamico.it/) provides services everyday from 10am to 12am by calling 199284284.",
     "phone": "199284284",
     "website": "https://www.telefonoamico.it/",
     "category": "Crisis & Suicide Support",
@@ -929,7 +929,7 @@
   },
   {
     "name": "Befrienders",
-    "description": "Befrienders (https://www.befrienders.org.my) offers a 24/7, confidential hotline, which can be reached at 03-79568144 or 03-79568145.",
+    "description": "Befrienders (https://befrienders.org.my/) offers a 24/7, confidential hotline, which can be reached at 03-79568144 or 03-79568145.",
     "phone": "03-79568144",
     "website": "https://befrienders.org.my/",
     "category": "Crisis & Suicide Support",
@@ -953,7 +953,7 @@
   },
   {
     "name": "SAPTEL",
-    "description": "SAPTEL (https://www.saptel.org.mx/index.html) is an independent care provider subsidized by the Mexican red cross. It can be reached at (55) 5259-8121. SAPTEL has been active since 2000. It is totally free and they are available 24 hours a day, 365 days a year. Provides crisis dialogue or treatment for anything related to mental health crisis.",
+    "description": "SAPTEL (https://www.saptel.org.mx/) is an independent care provider subsidized by the Mexican red cross. It can be reached at (55) 5259-8121. SAPTEL has been active since 2000. It is totally free and they are available 24 hours a day, 365 days a year. Provides crisis dialogue or treatment for anything related to mental health crisis.",
     "phone": "5552598121",
     "website": "https://www.saptel.org.mx/",
     "category": "Mental Health",
@@ -1153,7 +1153,7 @@
   },
   {
     "name": "Free psychological help online",
-    "description": "Free psychological help online: http://migsovet.ru/",
+    "description": "Free psychological help online: https://migsovet.ru//",
     "phone": "Online Support",
     "website": "https://migsovet.ru/",
     "category": "Crisis & Suicide Support",
@@ -1185,7 +1185,7 @@
   },
   {
     "name": "Samaritans of Singapore",
-    "description": "The Samaritans of Singapore (https://sos.org.sg/) is the only 24-hour, toll-free, confidential suicide prevention hotline in Singapore, for anyone having difficulty coping during a crisis, who are thinking of suicide or affected by suicide.\"",
+    "description": "The Samaritans of Singapore (https://www.sos.org.sg/) is the only 24-hour, toll-free, confidential suicide prevention hotline in Singapore, for anyone having difficulty coping during a crisis, who are thinking of suicide or affected by suicide.\"",
     "phone": "Online Support",
     "website": "https://www.sos.org.sg/",
     "category": "Crisis & Suicide Support",
@@ -1257,7 +1257,7 @@
   },
   {
     "name": "Teléfono de la Esperanza",
-    "description": "Teléfono de la Esperanza (https://www.telefonodelaesperanza.org) offers a listening line for callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 717 003 717.",
+    "description": "Teléfono de la Esperanza (https://telefonodelaesperanza.org/) offers a listening line for callers to discuss a range of challenges from trauma and suicide to relationship issues. They can be reached by calling 717 003 717.",
     "phone": "717003717",
     "website": "https://telefonodelaesperanza.org/",
     "category": "Crisis & Suicide Support",
@@ -1368,6 +1368,14 @@
     "country": "Ukraine"
   },
   {
+    "name": "National Suicide Prevention Helpline UK",
+    "description": "National Suicide Prevention Helpline UK is a helpline offering a supportive listening service to anyone with thoughts of suicide throughout the UK and is open 24/7. It is now run by the charity Suicide Prevention UK.",
+    "phone": "Online Support",
+    "website": "https://www.spuk.org.uk/national-suicide-prevention-helpline-uk/",
+    "category": "Crisis & Suicide Support",
+    "country": "England"
+  },
+  {
     "name": "Samaritans",
     "description": "Samaritans (https://www.samaritans.org/) is a registered charity aimed at providing emotional support to anyone in distress or at risk of suicide throughout the United Kingdom. They provide a 24/7, toll-free crisis line, as well as local branches.",
     "phone": "Online Support",
@@ -1409,7 +1417,7 @@
   },
   {
     "name": "CALM webchat can be",
-    "description": "CALM webchat can be found at https://www.thecalmzone.net/help/get-help/ (available every day from 5PM to midnight).",
+    "description": "CALM webchat can be found at https://www.thecalmzone.net/get-support (available every day from 5PM to midnight).",
     "phone": "Online Support",
     "website": "https://www.thecalmzone.net/get-support",
     "category": "Crisis & Suicide Support",
