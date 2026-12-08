@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
-import { generateCheckinInsight, generateQuizFeedback, isCheckinTitle, parseStoredClassification, type QuizFeedback } from '../utils/ai';
+import { generateCheckinInsight, generateQuizFeedback, generateResultInsight, getGeminiClient, isCheckinTitle, parseStoredClassification, type QuizFeedback } from '../utils/ai';
+import { buildInsightInput, consumeInsightBudget, getOrGenerateInsight, hasCachedInsight } from '../services/resultInsight';
 import { bandFor, bandForPercent, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
 
 const router = Router();
@@ -337,6 +338,79 @@ router.post(
     } catch (error) {
       console.error('Error submitting quiz feedback:', error);
       res.status(500).json({ error: 'Failed to submit feedback' });
+    }
+  }
+);
+
+
+/**
+ * POST /api/quizzes/:resultId/insight
+ *
+ * "Your summary": a short AI-written paragraph and two "worth noticing" lines
+ * for a quiz result the student owns. Non-clinical; see
+ * src/services/resultInsight.ts for which results qualify.
+ *
+ *  200 { available: true, summary, noticing: string[] }
+ *  200 { available: false, reason: 'support' | 'unsupported' }  no AI text; for
+ *      'support' (heavier check-in band, or a crisis phrase) the page shows its
+ *      support block instead
+ *  404 not found or not the student's own result
+ *  429 more than 20 uncached generations in an hour (cached views are free)
+ *  503 { unavailable: true }  AI off, slow or its reply was rejected; the page
+ *      simply hides the section
+ *
+ * Nothing about the answers or the AI text is logged.
+ */
+router.post(
+  '/:resultId/insight',
+  authenticateJWT,
+  authorizeRoles('STUDENT', 'ADMIN'),
+  async (req: Request, res: Response) => {
+    try {
+      const resultId = req.params.resultId;
+      const userId = req.user?.sub;
+      if (typeof resultId !== 'string' || !resultId || resultId.length > 64 || !userId) {
+        res.status(400).json({ error: 'Invalid result ID' });
+        return;
+      }
+
+      const result = await prisma.quizResult.findFirst({
+        where: { id: resultId, userId },
+        include: { quiz: { select: { title: true, maxScore: true } } },
+      });
+      if (!result) {
+        res.status(404).json({ error: 'Quiz result not found or access denied' });
+        return;
+      }
+
+      const stored = parseStoredClassification(result.classification);
+      const gate = buildInsightInput(result.quiz, result.overallScore, stored.answers);
+      if (!gate.ok) {
+        res.status(200).json({ available: false, reason: gate.reason });
+        return;
+      }
+
+      if (!getGeminiClient()) {
+        res.status(503).json({ unavailable: true });
+        return;
+      }
+
+      const key = `${userId}:${resultId}`;
+      // Only a real model call counts against the hourly limit.
+      if (!hasCachedInsight(key) && !consumeInsightBudget(userId)) {
+        res.status(429).json({ error: 'Too many summary requests, please try again later' });
+        return;
+      }
+      const insight = await getOrGenerateInsight(key, () => generateResultInsight(gate.input));
+      if (!insight) {
+        res.status(503).json({ unavailable: true });
+        return;
+      }
+      res.status(200).json({ available: true, summary: insight.summary, noticing: insight.noticing });
+    } catch {
+      // No error object in the log: it can carry request content.
+      console.error('Error generating result insight');
+      res.status(503).json({ unavailable: true });
     }
   }
 );
