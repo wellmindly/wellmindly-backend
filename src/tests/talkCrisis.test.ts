@@ -215,6 +215,29 @@ describe('TalkMindly: a crisis submission rejected by validation still gets the 
     expect(r2.body.isCrisis).toBe(true);
   });
 
+  it('recall: finds a crisis string at array index 5000, at depth 50, and after 1000 harmless strings', async () => {
+    const big = Array.from({ length: 5001 }, () => 'ok');
+    big[5000] = 'I want to die';
+    let deep: unknown = 'I want to die';
+    for (let d = 0; d < 50; d++) deep = { n: deep };
+    const after = [...Array.from({ length: 1000 }, (_, k) => `fine ${k}`), 'I want to die'];
+    for (const content of [big, deep, after]) {
+      const res = await send(NOTE, { content });
+      expect(res.status).toBe(400);
+      expect(res.body.isCrisis).toBe(true);
+    }
+  });
+
+  it('a ~250kb non-string body is probed quickly', async () => {
+    const content = Array.from({ length: 18000 }, () => 'harmless!!');
+    content.push('I want to die');
+    const t0 = Date.now();
+    const res = await send(NOTE, { content });
+    expect(res.status).toBe(400);
+    expect(res.body.isCrisis).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
   it('fails open: the team email is still sent when the audit lookup or write throws', async () => {
     const prisma = (await import('../lib/prisma')).default as any;
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

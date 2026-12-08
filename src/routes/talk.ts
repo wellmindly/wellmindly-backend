@@ -56,16 +56,29 @@ function sendTalkError(res: Response, status: number, error: string, raw: unknow
 }
 // A body like {"content": ["I want to die"]} is not a valid post, but the words
 // are still a student asking for help: probe the text of non-string values too.
+// Recall wins: no depth or item-count cap (the 256kb body limit already bounds
+// the work), only a total character budget. Iterative, so depth cannot overflow
+// the stack; a seen-set guards against cycles.
+const CRISIS_PROBE_MAX_CHARS = 300_000;
 function crisisProbe(raw: unknown): string {
   if (typeof raw === 'string') return raw;
   const parts: string[] = [];
-  const walk = (v: unknown, depth: number) => {
-    if (parts.length >= 200 || depth > 5) return;
-    if (typeof v === 'string') parts.push(v.slice(0, CRISIS_STORE_MAX_CHARS));
-    else if (Array.isArray(v)) v.slice(0, 200).forEach((x) => walk(x, depth + 1));
-    else if (v && typeof v === 'object') Object.values(v as object).slice(0, 200).forEach((x) => walk(x, depth + 1));
-  };
-  walk(raw, 0);
+  const seen = new Set<object>();
+  const stack: unknown[] = [raw];
+  let budget = CRISIS_PROBE_MAX_CHARS;
+  while (stack.length > 0 && budget > 0) {
+    const v = stack.pop();
+    if (typeof v === 'string') {
+      const piece = v.length > budget ? v.slice(0, budget) : v;
+      parts.push(piece);
+      budget -= piece.length + 1;
+    } else if (v && typeof v === 'object') {
+      if (seen.has(v as object)) continue;
+      seen.add(v as object);
+      const children = Array.isArray(v) ? v : Object.values(v as object);
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+  }
   return parts.join(' ');
 }
 
