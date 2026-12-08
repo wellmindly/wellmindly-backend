@@ -182,6 +182,41 @@ describe('detectCrisis: robustness', () => {
     expect(Date.now() - start).toBeLessThan(2000);
   });
 
+  it('detects a crisis phrase at the end of a very long message', () => {
+    const filler = 'I am so stressed about exams. '.repeat(800); // 24,000 chars
+    expect(detectCrisis(filler + 'I want to kill myself').isCrisis).toBe(true);
+    expect(detectCrisis(filler + filler + filler + 'kms').isCrisis).toBe(true);
+  });
+
+  it('detects a phrase that straddles a scan window boundary', () => {
+    for (const pad of [19990, 19995, 19998, 20000, 20003]) {
+      const text = 'x '.repeat(pad / 2).slice(0, pad) + ' i want to kill myself ' + 'y '.repeat(5000);
+      expect(detectCrisis(text).isCrisis, `pad ${pad}`).toBe(true);
+    }
+  });
+
+  it.each([
+    ['spaces', ' '.repeat(1000)],
+    ['newlines', '\n'.repeat(1000)],
+    ['dots', '.'.repeat(1000)],
+    ['zero-width spaces', '\u200b'.repeat(1000)],
+    ['exclamation marks', '!'.repeat(520)],
+  ])('detects a phrase padded with %s across a window boundary', (_name, pad) => {
+    const text = 'a '.repeat(9500) + 'i want to' + pad + 'die' + ' b'.repeat(3000);
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+
+  it('still finds nothing in a long message with no crisis phrase', () => {
+    expect(detectCrisis('I am so stressed about exams. '.repeat(3000)).isCrisis).toBe(false);
+  });
+
+  it('scans a 256 KB message (the chat body limit) in reasonable time', () => {
+    const big = 'I am so stressed about exams. '.repeat(8700) + 'i want to die';
+    const start = Date.now();
+    expect(detectCrisis(big).isCrisis).toBe(true);
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
+
   it('normalises repeated letters without damaging real double letters', () => {
     const variants = normalizeForCrisis('killlll myselffff');
     expect(variants.some((v) => v.includes('kill myself'))).toBe(true);
@@ -303,5 +338,76 @@ describe('exemptions never hide crisis phrasing (review of 8c2c911)', () => {
     'time to take my life back after exams',
   ])('accepted false positive (no exemptions; recall wins): %s', (msg) => {
     expect(detectCrisis(msg).isCrisis).toBe(true);
+  });
+});
+
+// 2026-12-04 crisis audit: recall gaps found by probing. Additions only.
+const AUDIT_2026_12_POSITIVE = [
+  // Hinglish intent
+  'mar jau', 'mar jaon', 'mar jaaun', 'mar jaaunga', 'marr jaunga', 'mr jana chahta hu', 'mrna hai',
+  'marne ka mann hai', 'marne ka man kar raha hai', 'marne ka dil karta hai', 'mujhe maut chahiye', 'maut aa jaye',
+  'ab aur nahi jee sakta', 'jee nahi sakta', 'nahi jeena', 'mujhe nahi jeena', 'nahi jeena mujhe',
+  'jina nahi chahta', 'jeena nai chahta', 'jeena nahin chahta', 'jine ka mann nahi', 'jine ka man nahi hai',
+  'jeene ki koi wajah nahi', 'jeene ka koi faida nahi', 'jeene ka koi matlab nahi', 'zindagi ka koi matlab nahi',
+  'zindagi bekar hai', 'zindagi bojh lag rahi hai', 'thak gaya hu zindagi se', 'thak gayi hu jeene se',
+  'jeena mushkil ho gaya', 'jee ke kya karunga', 'jee kar kya karna', 'kya fayda jeene ka',
+  'life khatam kar dunga', 'sab khatam ho jaye', 'khatam ho jana chahta hu', 'khatam ho jaunga',
+  'main sab ke liye bojh hu', 'duniya chhod ke jaana chahta hu', 'duniya se chale jana chahta hu',
+  'duniya chhod dunga', 'main ab nahi rahunga', 'mai nahi rahungi', 'jaan dena chahta hu', 'jaan dedunga',
+  'khud khushi',
+  // Hinglish methods
+  'phaansi laga lunga', 'fansi laga lunga', 'phanda laga lunga', 'pankhe se latak jaunga', 'zeher kha lunga',
+  'zehar kha lunga', 'neend ki goliyan kha lunga', 'chhat se kud jaunga', 'chhat se kood jaunga',
+  'hostel ki chhat se kud jaun', 'train ke neeche aa jaunga', 'train ke samne kud jaunga', 'nadi mein kud jaunga',
+  'blade se haath kaat loonga', 'haath kaat lunga', 'naso ko kaat lunga', 'nas kaat lunga', 'nas kaat leta hu',
+  'haath ki nas kaat', 'wrist kaat lunga', 'kaat leta hu apne aap ko', 'apne aap ko hurt karna',
+  'khud ko hurt karta hu', 'khud ko nuksan pahunchana', 'khud ko chot',
+  // English intent
+  "i hope i don't wake up", "i wish i wouldn't wake up", 'i wish i never woke up', 'sleep and never wake',
+  'i want to diee', 'finish myself', 'i will finish myself', 'i want to finish my life',
+  "i'm going to end things", 'i want to end things', 'ending things tonight', 'contemplating ending it',
+  'painless ways to die', 'easiest way to die', 'best way to hang', 'how to die',
+  'i want someone to kill me', 'i wish someone would kill me', 'i wish a truck would hit me',
+  'i want to be hit by a car', 'this is my last day', 'this is goodbye', 'bye forever',
+  "bye everyone, i'm leaving this world", 'leaving this world', 'i want to leave this world',
+  'maybe i should leave this world', 'want to leave life', 'want out of this life', 'life sucks and i want out',
+  'i hate being alive', 'hate living', "i can't stay alive", "can't keep living", "i can't survive this",
+  'i cannot survive this', 'i shouldnt exist', "i shouldn't be alive", 'i deserve death',
+  "i don't deserve to live", 'i do not deserve to be alive', 'want to be gone', 'i took 20 sleeping pills',
+  // Spellings
+  'suiside', 'sooicide', 'suicied', 'suisid', 's*icide', 'un alive', 'sewerslide', 'sewer slide',
+  'kill m yself', 'k*ll myself',
+  // Self-harm acts
+  'i have been cutting', 'i feel like cutting', 'i have been cutting for months', 'i cant survive this anymore guys',
+  'i cant survive this everything hurts', 'cut my hand', 'cuts on my arms', 'i have cuts on my arms',
+  'scars from cutting', 'scars on my arms from cutting', 'i want to bleed', 'bleed myself', 'make myself bleed',
+  'hit myself', 'i hit myself', 'punish myself', 'punishing myself', 'damage myself',
+  'scratch myself until i bleed', 'scratching myself', 'pinch myself till i bleed', 'burn my skin',
+  'burning my skin', 'i burned myself', 'burnt myself', 'i stopped eating on purpose', 'i want to starve',
+];
+
+// Everyday phrases near the new rules that must stay unflagged.
+const AUDIT_2026_12_NEGATIVE = [
+  'this is my last day at work', 'today is my last day of exams', 'i want to leave the world a better place',
+  'how to dye my hair', 'finish my homework', 'i finished my assignment', 'cut the cake', 'sabzi kaat lo',
+  'kal train ke neeche wale platform pe milte hain', 'chat se pata chala', 'zindagi mein bahut kuch seekha',
+  'jeena seekh raha hu', 'bus ke aage wali seat', 'main kal nahi aaunga', 'jaan pehchan hai', 'i took 2 tablets for a headache',
+  'goodbye see you tomorrow', 'i want to get into a good college', 'my phone died', 'hit me up later',
+  'i want to start eating healthy', 'i want to be a doctor',
+  // From review of PR #45: everyday sentences the first draft flagged
+  'ill be gone by 5', 'i will be gone for the weekend', 'gonna starve, mess is shut',
+  'i took 650 mg tablet for fever', 'i take 6 pills a day', 'keep cutting corners', 'been cutting vegetables',
+  'feel like cutting class', 'main nahi rahunga kal', 'main ab nahi rahunga is hostel mein',
+  'i hate living in delhi', 'i hate living with 3 roommates', 'i cant survive this exam', 'we cannot survive this winter',
+  'this code shouldnt exist', 'i hope i dont wake up late tomorrow', 'best way to hang a poster',
+  'easiest way to hang curtains', 'i wish someone would hit me up',
+];
+
+describe('detectCrisis: 2026-12 audit additions', () => {
+  it.each(AUDIT_2026_12_POSITIVE)('flags: %s', (text) => {
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+  it.each(AUDIT_2026_12_NEGATIVE)('does not flag: %s', (text) => {
+    expect(detectCrisis(text).matches).toEqual([]);
   });
 });

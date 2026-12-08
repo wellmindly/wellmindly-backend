@@ -73,7 +73,7 @@ router.post('/setup-upload', async (req: Request, res: Response) => {
   try {
     const { token } = req.body || {};
 
-    if (!token) {
+    if (!token || typeof token !== 'string') {
       sendError(res, 'INVALID_INPUT', 'Invitation token is required', 400);
       return;
     }
@@ -122,7 +122,7 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     avatarUrl?: string;
   };
 
-  if (!token || !password || !credentials) {
+  if (!token || typeof token !== 'string' || !password || !credentials) {
     sendError(res, 'INVALID_INPUT', 'Token, password, and credentials are required', 400);
     return;
   }
@@ -480,7 +480,14 @@ router.get('/assets/:folder/:filename', async (req: Request, res: Response) => {
     const safeFolder = String(rawFolder || 'avatars').replace(/[^a-zA-Z0-9_-]/g, '');
     
     // Support URL-encoded names, spaces converted to underscores, and raw spaces
-    const decodedFilename = decodeURIComponent(String(rawFilename || ''));
+    // Express has already decoded the param once; a second decode of a name
+    // that still holds a bare '%' (e.g. "%25" -> "%") threw URIError and gave 500.
+    let decodedFilename = String(rawFilename || '');
+    try {
+      decodedFilename = decodeURIComponent(decodedFilename);
+    } catch {
+      // keep the once-decoded name; the whitelist below strips '%'
+    }
     const safeFilename = decodedFilename.replace(/[^a-zA-Z0-9._ -]/g, '');
     const underscoreFilename = safeFilename.replace(/\s+/g, '_');
     const strippedFilename = safeFilename.replace(/[^a-zA-Z0-9._-]/g, '');
@@ -712,10 +719,35 @@ router.put('/me/account', async (req: AuthenticatedRequest, res: Response) => {
     }
 
     const updateData: { email?: string; passwordHash?: string } = {};
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const emailChanging = !!cleanEmail && cleanEmail !== user.email.toLowerCase();
+
+    // Changing the login email or the password needs the current password.
+    // Without it, a stolen session token could move the account to another
+    // email and then take it over for good through forgot-password.
+    if (emailChanging || newPassword) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        sendError(res, 'INVALID_INPUT', 'Enter your current password to change your email or password.', 400);
+        return;
+      }
+      if (!user.passwordHash) {
+        sendError(
+          res,
+          'INVALID_INPUT',
+          'This account has no password yet. Use "Forgot password" on the sign-in page to set one first.',
+          400
+        );
+        return;
+      }
+      const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!isValid) {
+        sendError(res, 'INVALID_CREDENTIALS', 'Current password entered is incorrect.', 400);
+        return;
+      }
+    }
 
     // 1. Update Email
-    if (email && email.trim().toLowerCase() !== user.email.toLowerCase()) {
-      const cleanEmail = email.trim().toLowerCase();
+    if (emailChanging) {
       const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
       if (existing) {
         sendError(res, 'EMAIL_TAKEN', 'This email address is already in use by another user.', 400);
@@ -726,18 +758,7 @@ router.put('/me/account', async (req: AuthenticatedRequest, res: Response) => {
 
     // 2. Update Password
     if (newPassword) {
-      if (!currentPassword) {
-        sendError(res, 'INVALID_INPUT', 'Current password is required to set a new password.', 400);
-        return;
-      }
-      if (user.passwordHash) {
-        const isValid = await bcrypt.compare(currentPassword, user.passwordHash);
-        if (!isValid) {
-          sendError(res, 'INVALID_CREDENTIALS', 'Current password entered is incorrect.', 400);
-          return;
-        }
-      }
-      if (newPassword.length < 6) {
+      if (typeof newPassword !== 'string' || newPassword.length < 6) {
         sendError(res, 'INVALID_INPUT', 'New password must be at least 6 characters long.', 400);
         return;
       }
