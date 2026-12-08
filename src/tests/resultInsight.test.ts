@@ -148,7 +148,8 @@ describe('POST /api/quizzes/:resultId/insight', () => {
     const res = await ask();
     expect(res.status).toBe(200);
     const dims = mockGenerate.mock.calls[0][0].dimensions;
-    expect(dims[0]).toEqual({ name: 'Growth', detail: 'chosen 3 of 9 choices' });
+    expect(dims.find((d: any) => d.name === 'Growth')).toEqual({ name: 'Growth', detail: 'chosen 3 of 9 choices' });
+    expect(dims.find((d: any) => d.name === 'Connection')).toEqual({ name: 'Connection', detail: 'chosen 1 of 9 choices' });
   });
 
   it.each([
