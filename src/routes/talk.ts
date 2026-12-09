@@ -5,8 +5,9 @@ import { detectCrisis } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
-import { notifyAutoCrisisFlag, notifyUnsavedCrisis } from '../services/talkEscalation';
+import { notifyAutoCrisisFlag, notifyUnsavedCrisis, notifyProfileCrisis } from '../services/talkEscalation';
 import { validateNickname } from '../lib/nickname';
+import { isValidTalkAvatar, safeTalkAvatar, prepareBio } from '../lib/talkProfile';
 
 const router = Router();
 
@@ -263,7 +264,7 @@ router.get('/profile', authenticateJWT, async (req: Request, res: Response) => {
       return;
     }
 
-    res.status(200).json(user);
+    res.status(200).json({ ...user, talkAvatar: user.talkAvatar === null ? null : safeTalkAvatar(user.talkAvatar) });
   } catch (err) {
     console.error('Error fetching Talk profile:', err);
     res.status(500).json({ error: 'Failed to fetch profile' });
@@ -294,6 +295,21 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
     ) {
       res.status(400).json({ error: 'Invalid profile fields' });
       return;
+    }
+
+    if (avatar && !isValidTalkAvatar(avatar)) {
+      res.status(400).json({ error: 'Invalid avatar' });
+      return;
+    }
+    let preparedBio: ReturnType<typeof prepareBio> | undefined;
+    if (bio !== undefined) {
+      preparedBio = prepareBio(bio);
+      if (!preparedBio.ok) {
+        res.status(400).json({ error: preparedBio.error });
+        return;
+      }
+      // Alert as soon as the text is read, so a later 400/404 cannot swallow it.
+      if (preparedBio.isCrisis) void notifyProfileCrisis({ userId });
     }
 
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -328,11 +344,12 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
 
     const updateData: any = {};
     if (acceptTerms !== undefined) updateData.talkTermsAccepted = acceptTerms;
-    if (bio !== undefined) updateData.talkBio = bio;
+    if (preparedBio && preparedBio.ok) updateData.talkBio = preparedBio.value;
     if (newNickname) updateData.talkNickname = newNickname;
 
     if (avatar) {
-      if (user.talkAvatar && !isAdminRole(req.user?.role)) {
+      // A stored avatar that is not on the allow-list (written before validation) may be replaced once.
+      if (user.talkAvatar && isValidTalkAvatar(user.talkAvatar) && !isAdminRole(req.user?.role)) {
         res.status(400).json({ error: 'Avatar can only be set once' });
         return;
       }
@@ -360,7 +377,18 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
       updatedUser = await prisma.user.update({ where: { id: userId }, data: updateData, select: userSelect });
     }
 
-    res.status(200).json(updatedUser);
+    const bioCrisis = preparedBio && preparedBio.ok && preparedBio.isCrisis;
+    const shaped = { ...updatedUser, talkAvatar: updatedUser.talkAvatar === null ? null : safeTalkAvatar(updatedUser.talkAvatar) };
+    res.status(200).json(
+      bioCrisis
+        ? {
+            ...shaped,
+            isCrisis: true,
+            message:
+              "It sounds like you're going through something really hard. Someone on our team will look at this, but that review is not instant, and we are not an emergency service. If you need help sooner, the people on the next page can talk to you today.",
+          }
+        : shaped
+    );
   } catch (err) {
     console.error('Error updating Talk profile:', err);
     res.status(500).json({ error: 'Failed to update profile' });
@@ -582,7 +610,7 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
     const shaped = notes.map((n) => ({
       id: n.id,
       nickname: n.nickname,
-      avatar: n.avatar,
+      avatar: safeTalkAvatar(n.avatar),
       content: n.content,
       status: n.status,
       moderationReason: n.moderationReason,
@@ -592,7 +620,7 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
       replies: n.replies.map((r) => ({
         id: r.id,
         nickname: r.nickname,
-        avatar: r.avatar,
+        avatar: safeTalkAvatar(r.avatar),
         content: r.content,
         status: r.status,
         moderationReason: r.moderationReason,
@@ -663,7 +691,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
         roomId: req.params.roomId as string,
         userId,
         nickname: user.talkNickname,
-        avatar: user.talkAvatar || 'panda',
+        avatar: safeTalkAvatar(user.talkAvatar),
         content,
         status: moderation.status,
         moderationReason: moderation.moderationReason,
@@ -704,7 +732,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
     const shapedNote = {
       id: note.id,
       nickname: note.nickname,
-      avatar: note.avatar,
+      avatar: safeTalkAvatar(note.avatar),
       content: note.content,
       status: note.status,
       moderationReason: note.moderationReason,
@@ -714,7 +742,7 @@ router.post('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: R
       replies: note.replies.map((r) => ({
         id: r.id,
         nickname: r.nickname,
-        avatar: r.avatar,
+        avatar: safeTalkAvatar(r.avatar),
         content: r.content,
         status: r.status,
         moderationReason: r.moderationReason,
@@ -797,7 +825,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
         noteId: req.params.noteId as string,
         userId,
         nickname: user.talkNickname,
-        avatar: user.talkAvatar || 'panda',
+        avatar: safeTalkAvatar(user.talkAvatar),
         content,
         status: moderation.status,
         moderationReason: moderation.moderationReason,
@@ -828,7 +856,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     const shapedReply = {
       id: reply.id,
       nickname: reply.nickname,
-      avatar: reply.avatar,
+      avatar: safeTalkAvatar(reply.avatar),
       content: reply.content,
       status: reply.status,
       moderationReason: reply.moderationReason,
