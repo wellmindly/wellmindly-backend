@@ -81,3 +81,33 @@ export function bandLabelForResult(
   const pct = quiz.maxScore > 0 ? (overallScore / quiz.maxScore) * 100 : 0;
   return bandForPercent(pct);
 }
+
+/**
+ * Dimensions where one frequent answer outranks the total. Mirror of
+ * SUPPORT_FLOOR_DIMENSIONS in frontend-student `lib/wellbeing.ts`: a student
+ * who says they feel down or hopeless on more than half the days is never
+ * told it was "a steady couple of weeks", whatever the other four answers add up to.
+ */
+export const SUPPORT_FLOOR_DIMENSIONS: readonly string[] = ['Mood'];
+
+/** Per-dimension percent (0-100) to a 0-3 frequency step. */
+export function frequencyStep(pct: number): 0 | 1 | 2 | 3 {
+  if (pct >= 84) return 3;
+  if (pct >= 50) return 2;
+  if (pct >= 17) return 1;
+  return 0;
+}
+
+export function needsSupportFloor(scores?: Record<string, number> | null): boolean {
+  if (!scores) return false;
+  return SUPPORT_FLOOR_DIMENSIONS.some((d) => {
+    const v = scores[d];
+    return typeof v === 'number' && Number.isFinite(v) && frequencyStep(v) >= 2;
+  });
+}
+
+/** The band for a total, lifted to "Some rough patches" when the floor applies. */
+export function bandForAnswers(score: number, scores?: Record<string, number> | null): WellbeingBand {
+  const band = bandFor(score);
+  return band.id === 'steady' && needsSupportFloor(scores) ? WELLBEING_BANDS[1] : band;
+}

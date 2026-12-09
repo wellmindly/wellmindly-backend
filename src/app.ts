@@ -5,7 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { env } from './config/env';
 import { authenticateJWT, authorizeRoles } from './utils/jwt';
 import authRouter from './routes/auth';
-import quizzesRouter from './routes/quizzes';
+import quizzesRouter, { SUBMIT_BODY_LIMIT } from './routes/quizzes';
 import studentsRouter from './routes/students';
 import adminRouter from './routes/admin';
 import universityRouter from './routes/university';
@@ -84,6 +84,9 @@ app.use(
 // Chat and Talk carry short text only. A tight limit here, before the general
 // one below, stops a multi-megabyte message reaching the model or the database.
 app.use(['/api/chat', '/api/talk'], express.json({ limit: '256kb' }));
+// The quiz submit is a few hundred bytes of answers; a tight limit stops a 15 MB
+// body being stored and fed to the AI. Declared first, so the general parser below skips it.
+app.use('/api/quizzes/submit', express.json({ limit: SUBMIT_BODY_LIMIT }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
