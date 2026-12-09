@@ -6,6 +6,7 @@ import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { sendEmail } from '../utils/mailer';
 import { queueEmail } from '../utils/emailQueue';
 import { escapeHtml } from '../utils/escapeHtml';
+import { allowMailToPerson, allowTeamNotice, plainForMail } from '../lib/mailBudget';
 import { env } from '../config/env';
 import {
   waitlistProtectionMiddleware,
@@ -31,6 +32,43 @@ import {
 } from '../services/counselorPipeline';
 
 const router = Router();
+
+// Mail caused by the public forms uses fixed subject lines: nothing a visitor typed goes into a
+// subject (it was a way to put attacker text in a branded mail to any address), and the details
+// are in the body or the admin console.
+const SUBJECT_VERIFY = 'Verify your subscription';
+const SUBJECT_ACK_GENERAL = "We've received your message";
+const SUBJECT_TEAM_GENERAL = '[Contact Request] New message';
+const SUBJECT_ACK_UNIVERSITY = 'University partnership inquiry received';
+const SUBJECT_TEAM_UNIVERSITY = '[University Partnership] New inquiry';
+const SUBJECT_ACK_COUNSELOR = 'Counselor application received';
+const SUBJECT_TEAM_COUNSELOR = '[Counselor Application] New application';
+
+/** Mail to the person who filled the form, if the per-recipient and per-IP budgets allow it. */
+function queueToPerson(req: Request, options: { to: string; subject: string; html: string }): boolean {
+  if (!allowMailToPerson(getClientIp(req), options.to)) {
+    console.warn('[contacts] mail to a submitter skipped: per-recipient or per-IP budget reached');
+    return false;
+  }
+  queueEmail(options);
+  return true;
+}
+
+/** Notification to the team inbox, if this IP is within its hourly budget. */
+function queueToTeam(req: Request, options: { subject: string; html: string }): void {
+  if (!allowTeamNotice(getClientIp(req))) {
+    console.warn('[contacts] team notification skipped: per-IP budget reached (the request is saved)');
+    return;
+  }
+  queueEmail({ to: env.CONTACT_NOTIFY_TO, ...options });
+}
+
+/** Sends a subscription verification mail within the same budgets. Returns false when throttled. */
+async function sendVerificationMail(req: Request, options: { to: string; html: string }): Promise<boolean> {
+  if (!allowMailToPerson(getClientIp(req), options.to)) return false;
+  await sendEmail({ to: options.to, subject: SUBJECT_VERIFY, html: options.html });
+  return true;
+}
 
 const generalContactSchema = z.object({
   name: z.string().min(1, 'Name is required').max(200, 'Name is too long').trim(),
@@ -156,14 +194,13 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
 
           const verifyUrl = `${env.STUDENT_PORTAL_URL}/verify-subscription?token=${rawToken}`;
           try {
-            await sendEmail({
+            const delivered = await sendVerificationMail(req, {
               to: normEmail,
-              subject: `Verify your subscription: ${campaign}`,
               html: `
                 <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
                   <h2 style="color: #4f46e5; margin-top: 0;">Confirm Your Waitlist Subscription</h2>
                   <p>Hello,</p>
-                  <p>We received a request to subscribe this email address to <strong>${escapeHtml(campaign)}</strong> on WellMindly.</p>
+                  <p>We received a request to subscribe this email address to <strong>${escapeHtml(plainForMail(campaign))}</strong> on WellMindly.</p>
                   <p>Please click the button below to verify your email address and activate your notifications:</p>
                   <p style="margin: 28px 0;">
                     <a href="${verifyUrl}" style="background-color: #4f46e5; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Confirm Subscription</a>
@@ -173,7 +210,7 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
                 </div>
               `,
             });
-            logWaitlistEvent('VERIFICATION_EMAIL_SENT', { requestId, ip: clientIp, email: normEmail, campaign });
+            logWaitlistEvent(delivered ? 'VERIFICATION_EMAIL_SENT' : 'VERIFICATION_EMAIL_FAILED', { requestId, ip: clientIp, email: normEmail, campaign, ...(delivered ? {} : { reason: 'Throttled: per-recipient or per-IP mail budget' }) });
           } catch (mailErr: any) {
             logWaitlistEvent('VERIFICATION_EMAIL_FAILED', { requestId, ip: clientIp, email: normEmail, campaign, reason: mailErr.message });
           }
@@ -233,14 +270,13 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
       if (isDoubleOptIn) {
         const verifyUrl = `${env.STUDENT_PORTAL_URL}/verify-subscription?token=${rawToken}`;
         try {
-          await sendEmail({
+          const delivered = await sendVerificationMail(req, {
             to: normEmail,
-            subject: `Verify your subscription: ${campaign}`,
             html: `
               <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
                 <h2 style="color: #4f46e5; margin-top: 0;">Confirm Your Waitlist Subscription</h2>
                 <p>Hello,</p>
-                <p>Thank you for requesting updates for <strong>${escapeHtml(campaign)}</strong> on WellMindly.</p>
+                <p>Thank you for requesting updates for <strong>${escapeHtml(plainForMail(campaign))}</strong> on WellMindly.</p>
                 <p>Please click the button below to verify your email address and activate your notifications:</p>
                 <p style="margin: 28px 0;">
                   <a href="${verifyUrl}" style="background-color: #4f46e5; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Confirm Subscription</a>
@@ -250,7 +286,7 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
               </div>
             `,
           });
-          logWaitlistEvent('VERIFICATION_EMAIL_SENT', { requestId, ip: clientIp, email: normEmail, campaign });
+          logWaitlistEvent(delivered ? 'VERIFICATION_EMAIL_SENT' : 'VERIFICATION_EMAIL_FAILED', { requestId, ip: clientIp, email: normEmail, campaign, ...(delivered ? {} : { reason: 'Throttled: per-recipient or per-IP mail budget' }) });
         } catch (mailErr: any) {
           logWaitlistEvent('VERIFICATION_EMAIL_FAILED', { requestId, ip: clientIp, email: normEmail, campaign, reason: mailErr.message });
         }
@@ -286,9 +322,9 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
     });
 
     // (a) Submitter acknowledgement
-    queueEmail({
+    queueToPerson(req, {
       to: data.email,
-      subject: `We've received your message: ${data.subject || 'General Inquiry'}`,
+      subject: SUBJECT_ACK_GENERAL,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">Message Received</h2>
@@ -300,9 +336,8 @@ router.post('/general', waitlistProtectionMiddleware, async (req: Request, res: 
     });
 
     // (b) Internal notification
-    queueEmail({
-      to: env.CONTACT_NOTIFY_TO,
-      subject: `[Contact Request] ${data.subject || 'General Inquiry'} from ${data.name}`,
+    queueToTeam(req, {
+      subject: SUBJECT_TEAM_GENERAL,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">New Contact Request</h2>
@@ -415,7 +450,21 @@ async function handleVerifySubscription(req: Request, res: Response) {
   }
 }
 
-router.get('/verify', handleVerifySubscription);
+/**
+ * GET /api/contacts/verify never changes anything: mail scanners and link
+ * previews fetch links, and that used to confirm subscriptions nobody clicked.
+ * A browser is sent on to the confirmation page (the same page the emailed
+ * link opens), which confirms with POST /verify.
+ */
+router.get('/verify', (req: Request, res: Response) => {
+  const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  if (token && /^[A-Za-z0-9_-]{16,200}$/.test(token) && req.accepts('html') && !req.accepts('json')) {
+    res.redirect(`${env.STUDENT_PORTAL_URL}/verify-subscription?token=${encodeURIComponent(token)}`);
+    return;
+  }
+  res.set('Allow', 'POST');
+  res.status(405).json({ success: false, error: 'Open the confirmation link from your email to confirm your subscription.' });
+});
 router.post('/verify', handleVerifySubscription);
 
 /**
@@ -471,14 +520,13 @@ router.post('/resend-verification', waitlistProtectionMiddleware, async (req: Re
     });
 
     const verifyUrl = `${env.STUDENT_PORTAL_URL}/verify-subscription?token=${rawToken}`;
-    await sendEmail({
+    const delivered = await sendVerificationMail(req, {
       to: normEmail,
-      subject: `Verify your subscription: ${campaign}`,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
           <h2 style="color: #4f46e5; margin-top: 0;">Confirm Your Waitlist Subscription</h2>
           <p>Hello,</p>
-          <p>We received a request to resend the verification link for <strong>${escapeHtml(campaign)}</strong> on WellMindly.</p>
+          <p>We received a request to resend the verification link for <strong>${escapeHtml(plainForMail(campaign))}</strong> on WellMindly.</p>
           <p style="margin: 28px 0;">
             <a href="${verifyUrl}" style="background-color: #4f46e5; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Confirm Subscription</a>
           </p>
@@ -488,7 +536,7 @@ router.post('/resend-verification', waitlistProtectionMiddleware, async (req: Re
       `,
     });
 
-    logWaitlistEvent('RESEND_VERIFICATION_SENT', { requestId, ip: clientIp, email: normEmail, campaign });
+    logWaitlistEvent(delivered ? 'RESEND_VERIFICATION_SENT' : 'RESEND_VERIFICATION_IGNORED', { requestId, ip: clientIp, email: normEmail, campaign, ...(delivered ? {} : { reason: 'Throttled: per-recipient or per-IP mail budget' }) });
     res.status(200).json(genericResponse);
   } catch (error) {
     console.error('Error resending verification email:', error);
@@ -562,9 +610,9 @@ router.post('/university', async (req: Request, res: Response) => {
     const request = await prisma.universityOnboarding.create({ data });
 
     // (a) Submitter acknowledgement
-    queueEmail({
+    queueToPerson(req, {
       to: data.email,
-      subject: `University Partnership Inquiry: ${data.universityName}`,
+      subject: SUBJECT_ACK_UNIVERSITY,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">University Onboarding Request Received</h2>
@@ -576,9 +624,8 @@ router.post('/university', async (req: Request, res: Response) => {
     });
 
     // (b) Internal notification
-    queueEmail({
-      to: env.CONTACT_NOTIFY_TO,
-      subject: `[University Partnership] ${data.universityName} from ${data.name}`,
+    queueToTeam(req, {
+      subject: SUBJECT_TEAM_UNIVERSITY,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">New University Onboarding Request</h2>
@@ -610,9 +657,9 @@ router.post('/counselor', async (req: Request, res: Response) => {
     const request = await prisma.counselorOnboarding.create({ data });
 
     // (a) Submitter acknowledgement
-    queueEmail({
+    queueToPerson(req, {
       to: data.email,
-      subject: `Counselor Application Received: ${data.name}`,
+      subject: SUBJECT_ACK_COUNSELOR,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">Counselor Application Received</h2>
@@ -624,9 +671,8 @@ router.post('/counselor', async (req: Request, res: Response) => {
     });
 
     // (b) Internal notification
-    queueEmail({
-      to: env.CONTACT_NOTIFY_TO,
-      subject: `[Counselor Application] ${data.name} (${data.credentials})`,
+    queueToTeam(req, {
+      subject: SUBJECT_TEAM_COUNSELOR,
       html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
           <h2 style="color: #4f46e5;">New Counselor Application</h2>

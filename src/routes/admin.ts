@@ -13,6 +13,7 @@ import {
   sendEscalationEmail,
 } from '../services/talkEscalation';
 import { uploadToS3 } from '../utils/s3';
+import { logAuditEvent } from '../utils/auditLogger';
 import { parseImageUpload } from '../utils/imageUpload';
 import { parsePagination } from '../utils/pagination';
 import { parseSearch, matchAllWords } from '../utils/search';
@@ -492,9 +493,14 @@ router.get(
       }
 
       // Audit trail for access to a student's raw answers: ids only, never the answers.
-      console.info(
-        `[audit] admin ${(req as AuthenticatedRequest).user?.sub ?? 'unknown'} viewed quiz result ${quizResult.id} of student ${quizResult.userId}`
-      );
+      logAuditEvent({
+        actorId: (req as AuthenticatedRequest).user?.sub ?? null,
+        action: 'ADMIN_VIEW_QUIZ_RESULT_ANSWERS',
+        targetEntity: 'QuizResult',
+        targetId: quizResult.id,
+        ipAddress: req.ip || null,
+        details: { studentId: quizResult.userId },
+      });
 
       res.status(200).json({ quizResult });
     } catch (error) {

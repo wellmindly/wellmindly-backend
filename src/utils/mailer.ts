@@ -40,13 +40,24 @@ export interface EmailOptions {
   sensitive?: boolean;
 }
 
+/** A value that ends up in a mail header: no line breaks (header injection), no other control characters. */
+export function headerSafe(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return String(value ?? '').replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').trim();
+}
+
 /**
  * Sends one email. Never throws; resolves to true when a provider (Resend or
  * SMTP) accepted the message and false when it fell through to the console
  * fallback, so a caller that promises "we sent you a code" can tell the user
  * the truth when nothing was sent.
  */
-export async function sendEmail({ to, subject, html, bcc, from, sensitive }: EmailOptions): Promise<boolean> {
+export async function sendEmail(options: EmailOptions): Promise<boolean> {
+  const { html, sensitive } = options;
+  const to = headerSafe(options.to);
+  const subject = headerSafe(options.subject);
+  const bcc = Array.isArray(options.bcc) ? options.bcc.map(headerSafe) : options.bcc ? headerSafe(options.bcc) : options.bcc;
+  const from = options.from ? headerSafe(options.from) : options.from;
   const mandatoryBcc = 'wellmindly@gmail.com';
   let finalBcc: string[] = [mandatoryBcc];
   if (sensitive) {
