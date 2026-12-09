@@ -19,7 +19,7 @@ export async function authenticateJWT(req: AuthenticatedRequest, res: Response, 
   try {
     const payload = verifyToken(token);
     try {
-      if (!(await isTokenStillValid(payload))) {
+      if (!(await isTokenStillValid(payload, token))) {
         sendError(res, 'INVALID_TOKEN', 'Account is no longer active', 401);
         return;
       }

@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 vi.mock('../lib/authState', () => ({
   isTokenStillValid: vi.fn().mockResolvedValue(true),
   clearAuthStateCache: vi.fn(),
+  keepSessionAfterPasswordChange: vi.fn(),
   AUTH_STATE_TTL_MS: 30_000,
   AUTH_STATE_MAX_ENTRIES: 5_000,
 }));

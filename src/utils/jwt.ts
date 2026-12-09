@@ -33,7 +33,7 @@ export async function authenticateJWT(
   try {
     const payload = verifyToken(token);
     try {
-      if (!(await isTokenStillValid(payload))) {
+      if (!(await isTokenStillValid(payload, token))) {
         res.status(401).json({ error: 'Account is no longer active' });
         return;
       }

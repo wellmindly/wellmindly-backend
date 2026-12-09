@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import prisma from '../lib/prisma';
-import { signToken } from '../lib/jwt';
+import { signToken, passwordFingerprint } from '../lib/jwt';
+import { loginFailures, emailKey, burnPasswordCheck, LOGIN_BLOCKED_MESSAGE } from '../lib/attemptLimiter';
 import { clearAuthStateCache } from '../lib/authState';
 import { env } from '../config/env';
 import { sendEmail, getOtpTemplate, getAccountDeletedTemplate, getCounselorUnavailableTemplate, redactEmail } from '../utils/mailer';
@@ -106,6 +107,7 @@ router.post('/google/callback', async (req: Request, res: Response) => {
       email: user.email,
       role: user.role,
       universityId: user.universityId,
+      pv: passwordFingerprint(user.passwordHash),
     });
 
     const eligibility = await isStudentEligible(emailLower);
@@ -247,6 +249,7 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
       email: user.email,
       role: user.role,
       universityId: user.universityId,
+      pv: passwordFingerprint(user.passwordHash),
     });
 
     const eligibility = await isStudentEligible(user.email);
@@ -448,10 +451,14 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     const saltRounds = 10;
     const passwordHash = await bcrypt.hash(newPassword, saltRounds);
 
-    await prisma.user.update({
+    const resetUser = await prisma.user.update({
       where: { email: emailLower },
       data: { passwordHash },
+      select: { id: true },
     });
+    // Sessions opened with the old password stop working now, not at the next 30 s refresh.
+    clearAuthStateCache(resetUser?.id);
+    loginFailures.clear(emailLower);
 
     // Clear OTP on successful reset
     otpStore.delete(emailLower);
@@ -478,25 +485,40 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const normalizedEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    const attemptKey = emailKey(email) ?? '';
+
+    // Repeated failures for one address lock further tries for a while, whether
+    // or not the address has an account, so this says nothing about who does.
+    const retryAfter = loginFailures.retryAfterSeconds(attemptKey);
+    if (retryAfter > 0) {
+      res.set('Retry-After', String(retryAfter));
+      res.status(429).json({ error: LOGIN_BLOCKED_MESSAGE });
+      return;
+    }
 
     const user = await prisma.user.findUnique({
       where: { email: normalizedEmail },
       include: { university: true },
     });
 
+    const bcrypt = require('bcrypt'); // require dynamically or add to top
     if (!user || !user.passwordHash) {
+      // Same work as a wrong password, so the response time does not tell the two apart.
+      await burnPasswordCheck(bcrypt, password);
+      loginFailures.record(attemptKey);
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
 
     // Validate password
-    const bcrypt = require('bcrypt'); // require dynamically or add to top
     const isValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isValid) {
+      loginFailures.record(attemptKey);
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
+    loginFailures.clear(attemptKey);
 
     // Optional: Ensure the requested role matches their profile
     if (role && user.role !== role) {
@@ -509,6 +531,7 @@ router.post('/login', async (req: Request, res: Response) => {
       email: user.email,
       role: user.role,
       universityId: user.universityId,
+      pv: passwordFingerprint(user.passwordHash),
     });
 
     const eligibility = await isStudentEligible(user.email);
@@ -611,6 +634,7 @@ router.post('/register', async (req: Request, res: Response) => {
       email: user.email,
       role: user.role,
       universityId: user.universityId,
+      pv: passwordFingerprint(user.passwordHash),
     });
 
     const eligibility = await isStudentEligible(emailLower);

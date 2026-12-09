@@ -5,7 +5,15 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma';
-import { signToken } from '../../lib/jwt';
+import { signToken, passwordFingerprint } from '../../lib/jwt';
+import { clearAuthStateCache, keepSessionAfterPasswordChange } from '../../lib/authState';
+import {
+  loginFailures,
+  counselorResetRequests,
+  emailKey,
+  burnPasswordCheck,
+  LOGIN_BLOCKED_MESSAGE,
+} from '../../lib/attemptLimiter';
 import { env } from '../../config/env';
 import { authenticateJWT, requireRoles, AuthenticatedRequest } from '../../middleware/rbac';
 import { sendSuccess, sendError } from '../../utils/response';
@@ -195,6 +203,7 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     email: user.email,
     role: user.role,
     universityId: null,
+    pv: passwordFingerprint(user.passwordHash),
   });
 
   logAuditEvent({
@@ -223,21 +232,36 @@ router.post('/login', async (req: Request, res: Response) => {
   // Lowercased like every other auth route; counselor emails are stored
   // lowercased (invite + /me/account), so a capitalised address typed on a
   // phone keyboard used to fail with "invalid email or password".
+  // Repeated failures for one address lock further tries for a while, whether or
+  // not the address has an account (see lib/attemptLimiter.ts).
+  const attemptKey = emailKey(email) ?? '';
+  const retryAfter = loginFailures.retryAfterSeconds(attemptKey);
+  if (retryAfter > 0) {
+    res.set('Retry-After', String(retryAfter));
+    sendError(res, 'TOO_MANY_ATTEMPTS', LOGIN_BLOCKED_MESSAGE, 429);
+    return;
+  }
+
   const user = await prisma.user.findUnique({
     where: { email: typeof email === 'string' ? email.toLowerCase().trim() : '' },
     include: { counselorProfile: true },
   });
 
   if (!user || user.role !== 'COUNSELOR' || !user.passwordHash) {
+    // Same work as a wrong password, so the response time does not tell the two apart.
+    await burnPasswordCheck(bcrypt, password);
+    loginFailures.record(attemptKey);
     sendError(res, 'INVALID_CREDENTIALS', 'Invalid email or password', 401);
     return;
   }
 
   const validPassword = await bcrypt.compare(password, user.passwordHash);
   if (!validPassword) {
+    loginFailures.record(attemptKey);
     sendError(res, 'INVALID_CREDENTIALS', 'Invalid email or password', 401);
     return;
   }
+  loginFailures.clear(attemptKey);
 
   if (user.counselorProfile?.status === 'SUSPENDED') {
     sendError(res, 'ACCOUNT_SUSPENDED', 'Your counselor account is suspended', 403);
@@ -249,6 +273,7 @@ router.post('/login', async (req: Request, res: Response) => {
     email: user.email,
     role: user.role,
     universityId: null,
+    pv: passwordFingerprint(user.passwordHash),
   });
 
   sendSuccess(res, {
@@ -279,14 +304,23 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
   const emailLower = email.toLowerCase().trim();
 
   try {
+    // One answer for "no such counselor", "suspended", "sent" and "slow down": the old 404
+    // told anyone which addresses belong to counselors.
+    const genericMessage = 'If a counselor account exists for that email, a password reset link has been sent.';
+
+    // At most a few reset links per address per 15 minutes, counted for any address
+    // (real or not) so the throttle reveals nothing and the inbox is not flooded.
+    if (counselorResetRequests.retryAfterSeconds(emailLower) > 0) {
+      await new Promise((resolve) => setTimeout(resolve, 400 + Math.floor(Math.random() * 400)));
+      sendSuccess(res, { message: genericMessage });
+      return;
+    }
+    counselorResetRequests.record(emailLower);
+
     const user = await prisma.user.findUnique({
       where: { email: emailLower },
       include: { counselorProfile: true },
     });
-
-    // One answer for "no such counselor", "suspended" and "sent": the old 404
-    // told anyone which addresses belong to counselors.
-    const genericMessage = 'If a counselor account exists for that email, a password reset link has been sent.';
     if (!user || user.role !== 'COUNSELOR' || user.counselorProfile?.status === 'SUSPENDED') {
       await new Promise((resolve) => setTimeout(resolve, 400 + Math.floor(Math.random() * 400)));
       sendSuccess(res, { message: genericMessage });
@@ -369,7 +403,7 @@ router.post('/verify-reset-token', async (req: Request, res: Response) => {
     }
 
     const resetSecret = `${env.JWT_SECRET}-${user.passwordHash || 'no-pwd'}`;
-    const decoded = jwt.verify(token, resetSecret) as { sub: string; email: string; purpose?: string };
+    const decoded = jwt.verify(token, resetSecret, { algorithms: ['HS256'] }) as { sub: string; email: string; purpose?: string };
 
     if (decoded.purpose !== 'counselor_reset_password') {
       sendError(res, 'INVALID_TOKEN', 'Reset link is invalid for password reset', 400);
@@ -406,8 +440,8 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     return;
   }
 
-  if (typeof newPassword !== 'string' || newPassword.length < 6) {
-    sendError(res, 'INVALID_INPUT', 'New password must be at least 6 characters long', 400);
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    sendError(res, 'INVALID_INPUT', 'New password must be at least 8 characters long', 400);
     return;
   }
 
@@ -434,7 +468,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
 
     // Verify token using secret salted with current passwordHash
     const resetSecret = `${env.JWT_SECRET}-${user.passwordHash || 'no-pwd'}`;
-    const decoded = jwt.verify(token, resetSecret) as { sub: string; email: string; purpose?: string };
+    const decoded = jwt.verify(token, resetSecret, { algorithms: ['HS256'] }) as { sub: string; email: string; purpose?: string };
 
     if (decoded.purpose !== 'counselor_reset_password') {
       sendError(res, 'INVALID_TOKEN', 'Reset link is invalid for password reset', 400);
@@ -448,6 +482,9 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       where: { id: user.id },
       data: { passwordHash },
     });
+    // Sessions opened with the old password stop working now, not at the next 30 s refresh.
+    clearAuthStateCache(user.id);
+    loginFailures.clear(user.email.toLowerCase());
 
     logAuditEvent({
       actorId: user.id,
@@ -758,8 +795,8 @@ router.put('/me/account', async (req: AuthenticatedRequest, res: Response) => {
 
     // 2. Update Password
     if (newPassword) {
-      if (typeof newPassword !== 'string' || newPassword.length < 6) {
-        sendError(res, 'INVALID_INPUT', 'New password must be at least 6 characters long.', 400);
+      if (typeof newPassword !== 'string' || newPassword.length < 8) {
+        sendError(res, 'INVALID_INPUT', 'New password must be at least 8 characters long.', 400);
         return;
       }
       updateData.passwordHash = await bcrypt.hash(newPassword, 10);
@@ -791,7 +828,25 @@ router.put('/me/account', async (req: AuthenticatedRequest, res: Response) => {
       details: { updatedEmail: !!updateData.email, updatedPassword: !!updateData.passwordHash },
     });
 
-    sendSuccess(res, { user: updatedUser, message: 'Account credentials updated successfully.' });
+    let freshToken: string | undefined;
+    if (updateData.passwordHash) {
+      // A password change ends every other session, but this one carries on: its own
+      // token is kept (until it expires), and a new token carrying the new password
+      // fingerprint is returned for clients that store it.
+      clearAuthStateCache(userId);
+      const bearer = req.headers.authorization?.slice(7);
+      const exp = bearer ? (jwt.decode(bearer) as { exp?: number } | null)?.exp : undefined;
+      if (bearer && exp) keepSessionAfterPasswordChange(bearer, exp * 1000);
+      freshToken = signToken({
+        sub: updatedUser.id,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        universityId: null,
+        pv: passwordFingerprint(updateData.passwordHash),
+      });
+    }
+
+    sendSuccess(res, { user: updatedUser, ...(freshToken ? { token: freshToken } : {}), message: 'Account credentials updated successfully.' });
   } catch (err: any) {
     console.error('Error updating counselor account:', err);
     sendError(res, 'INTERNAL_ERROR', 'Failed to update account credentials', 500);
