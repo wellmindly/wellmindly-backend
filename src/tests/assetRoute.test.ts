@@ -95,6 +95,18 @@ describe('counselor asset route hardening', () => {
     }
   });
 
+  it('serves only the avatars folder: other bucket prefixes are 404 without touching storage', async () => {
+    const { getS3Object } = await import('../utils/s3');
+    (getS3Object as any).mockClear();
+    for (const folder of ['uploads', 'documents', 'wellmindly-assets', 'backups', 'private']) {
+      expect(await rawGet(`/api/v1/counselors/assets/${folder}/photo.png`)).toBe(404);
+    }
+    expect(getS3Object).not.toHaveBeenCalled();
+    // The avatars folder still reaches storage.
+    expect(await rawGet('/api/v1/counselors/assets/avatars/photo.png')).toBe(404);
+    expect(getS3Object).toHaveBeenCalledWith('avatars/photo.png');
+  });
+
   it('returns 404 for a dotfile name', async () => {
     expect(await rawGet('/api/v1/counselors/assets/avatars/.env')).toBe(404);
   });

@@ -473,11 +473,19 @@ router.post('/reset-password', async (req: Request, res: Response) => {
  * GET /api/v1/counselors/assets/:folder/:filename
  * Public proxy to stream avatars and counselor images without requiring authentication or public S3 bucket
  */
+const PUBLIC_ASSET_FOLDERS = new Set(['avatars']);
+
 router.get('/assets/:folder/:filename', async (req: Request, res: Response) => {
   try {
     const rawFolder = Array.isArray(req.params.folder) ? req.params.folder[0] : req.params.folder;
     const rawFilename = Array.isArray(req.params.filename) ? req.params.filename[0] : req.params.filename;
     const safeFolder = String(rawFolder || 'avatars').replace(/[^a-zA-Z0-9_-]/g, '');
+    // This public proxy serves counselor avatars only (the one folder uploads can name,
+    // see utils/imageUpload.ts). Any other prefix in the bucket stays private.
+    if (!PUBLIC_ASSET_FOLDERS.has(safeFolder)) {
+      res.status(404).send('Asset not found');
+      return;
+    }
     
     // Support URL-encoded names, spaces converted to underscores, and raw spaces
     // Express has already decoded the param once; a second decode of a name

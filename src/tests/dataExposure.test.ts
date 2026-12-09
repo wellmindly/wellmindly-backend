@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), findFirst: vi.fn() },
   counselorSession: { findMany: vi.fn() },
   quizResult: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn().mockResolvedValue(1) },
+  auditLog: { create: vi.fn().mockResolvedValue({}) },
   $executeRawUnsafe: vi.fn().mockResolvedValue(0),
 }));
 vi.mock('../lib/prisma', () => ({ default: db }));
@@ -56,16 +57,30 @@ describe('admin quiz results', () => {
     expect(JSON.stringify(res.body)).not.toContain('private headline');
   });
 
-  it('detail logs admin and student ids but not the answers', async () => {
+  it('detail writes an audit row with admin and student ids but not the answers', async () => {
     db.quizResult.findUnique.mockResolvedValue({ ...row, user: { id: 'stu-1' } });
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    db.auditLog.create.mockClear();
     const res = await request(app).get('/api/admin/quiz-results/r1').set('Authorization', `Bearer ${adminToken}`);
     expect(res.status).toBe(200);
-    const logged = info.mock.calls.map((c) => c.join(' ')).join('\n');
-    expect(logged).toContain('admin-1');
-    expect(logged).toContain('stu-1');
-    expect(logged).not.toContain('responses');
-    info.mockRestore();
+    expect(db.auditLog.create).toHaveBeenCalledTimes(1);
+    const { data } = db.auditLog.create.mock.calls[0][0];
+    expect(data).toMatchObject({
+      actorId: 'admin-1',
+      action: 'ADMIN_VIEW_QUIZ_RESULT_ANSWERS',
+      targetEntity: 'QuizResult',
+      targetId: 'r1',
+      details: { studentId: 'stu-1' },
+    });
+    expect(JSON.stringify(data)).not.toContain('responses');
+  });
+
+  it('a failing audit write does not fail the read', async () => {
+    db.quizResult.findUnique.mockResolvedValue({ ...row, user: { id: 'stu-1' } });
+    db.auditLog.create.mockRejectedValueOnce(new Error('db down'));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await request(app).get('/api/admin/quiz-results/r1').set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    err.mockRestore();
   });
 });
 
