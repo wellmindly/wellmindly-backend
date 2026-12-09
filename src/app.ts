@@ -81,6 +81,10 @@ app.use(
   })
 );
 
+// Auth bodies are an email, a password, a code or an ID token: a few KB at most. Declared first,
+// so a 15 MB body is refused before any auth handler (or its rate limiter's cost) sees it.
+app.use('/api/auth', express.json({ limit: '32kb' }));
+
 // Chat and Talk carry short text only. A tight limit here, before the general
 // one below, stops a multi-megabyte message reaching the model or the database.
 app.use(['/api/chat', '/api/talk'], express.json({ limit: '256kb' }));
@@ -223,6 +227,21 @@ app.use('/api', (req: express.Request, res: express.Response) => {
   });
 });
 
+// Prisma's own messages and `meta` can echo the request's values (an email, a
+// message body) in the failed query. For those, log the code and model only.
+function logUnhandledError(err: any): void {
+  const isPrisma = typeof err?.name === 'string' && err.name.startsWith('PrismaClient') || /^P\d{4}$/.test(String(err?.code ?? '')) || !!err?.clientVersion;
+  if (isPrisma) {
+    console.error('Unhandled route error (database):', {
+      name: err?.name,
+      code: err?.code,
+      model: err?.meta?.modelName,
+    });
+    return;
+  }
+  console.error('Unhandled route error:', err);
+}
+
 // Last-resort error handler. Express's own handler answers with an HTML page
 // containing the stack trace and absolute file paths, which is not something a
 // client should ever be shown; anything that escapes a route lands here instead
@@ -232,12 +251,13 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   // Prisma's known request errors carry a code we can map to a real status.
   const mapped =
     err?.type === 'entity.too.large' ? { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'That request is too large' } :
+    err?.type === 'entity.parse.failed' ? { status: 400, code: 'INVALID_JSON', message: 'The request body is not valid JSON' } :
     code === 'P2025' ? { status: 404, code: 'NOT_FOUND', message: 'Record not found' } :
     code === 'P2002' ? { status: 409, code: 'ALREADY_EXISTS', message: 'That value is already taken' } :
     code === 'P2003' ? { status: 409, code: 'IN_USE', message: 'That record is still referenced elsewhere' } :
     null;
 
-  if (!mapped) console.error('Unhandled route error:', err);
+  if (!mapped) logUnhandledError(err);
   const body = mapped ?? { status: 500, code: 'INTERNAL_ERROR', message: 'Something went wrong' };
   res.status(body.status).json({
     success: false,
