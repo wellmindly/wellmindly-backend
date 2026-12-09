@@ -3,9 +3,49 @@ import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { generateCheckinInsight, generateQuizFeedback, generateResultInsight, getGeminiClient, isCheckinTitle, parseStoredClassification, type QuizFeedback } from '../utils/ai';
 import { buildInsightInput, insightKindForTitle, consumeInsightBudget, getOrGenerateInsight, hasCachedInsight } from '../services/resultInsight';
-import { bandFor, bandForPercent, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
+import { bandFor } from '../lib/wellbeing';
+import { deriveResult, knownQuizForTitle, type KnownQuiz } from '../lib/quizScoring';
+import { detectCrisis } from '../lib/crisisDetection';
+import { z } from 'zod';
 
 const router = Router();
+
+/** Largest body POST /api/quizzes/submit reads (the real payloads are well under 4 KB). */
+export const SUBMIT_BODY_LIMIT = '64kb';
+
+const shortText = z.string().max(200);
+// Shape and size only: what the answers mean is decided by lib/quizScoring.ts.
+const SubmitBody = z
+  .object({
+    quizId: shortText.optional(),
+    quizTitle: shortText.optional(),
+    classification: shortText.optional(),
+    answers: z
+      .object({
+        responses: z.array(z.union([z.number(), shortText, z.null()])).max(40).optional(),
+        scores: z.record(shortText, z.number()).refine((r) => Object.keys(r).length <= 40).optional(),
+        tone: z.number().optional(),
+        label: shortText.optional(),
+        summary: shortText.optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+/** Every string anywhere in a value (bounded), keys included. */
+function collectStrings(value: unknown, out: string[] = [], depth = 0): string[] {
+  if (out.length > 500 || depth > 6) return out;
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => collectStrings(v, out, depth + 1));
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      out.push(k);
+      collectStrings(v, out, depth + 1);
+    }
+  }
+  return out;
+}
 
 /** Longest the submit path waits for the AI (the app gives up at 15 s). */
 export const SUBMIT_AI_BUDGET_MS = 5000;
@@ -74,6 +114,8 @@ async function generateSubmitFeedback(a: {
   maxScore: number;
   overallScore: number;
   answers: unknown;
+  /** The raw answers held text that reads as a crisis: no AI text. */
+  rawCrisis?: boolean;
   deadlineAt: number;
 }): Promise<QuizFeedback | null> {
   if (isCheckinTitle(a.title)) {
@@ -81,7 +123,7 @@ async function generateSubmitFeedback(a: {
     // for a known check-in in a lighter band, from whitelisted dimensions, with
     // a label the server derives from the score (never the client's).
     const empty: QuizFeedback = { headline: '', narrative: '', tip: '', insights: [], bandSafe: true };
-    if (!getGeminiClient()) return empty;
+    if (!getGeminiClient() || a.rawCrisis) return empty;
     const kind = insightKindForTitle(a.title);
     if (kind !== 'wellbeing' && kind !== 'emotional') return empty;
     const gate = buildInsightInput({ title: a.title, maxScore: a.maxScore }, a.overallScore, a.answers);
@@ -92,7 +134,7 @@ async function generateSubmitFeedback(a: {
     const line = await generateCheckinInsight(gate.input, bandLabel, lowBand, a.deadlineAt);
     return { ...empty, insights: line ? [line] : [] };
   }
-  if (!getGeminiClient()) return null;
+  if (!getGeminiClient() || a.rawCrisis) return null;
   const gate = buildInsightInput({ title: a.title, maxScore: a.maxScore }, a.overallScore, a.answers);
   if (!gate.ok) return null;
   return generateQuizFeedback(gate.input, a.deadlineAt);
@@ -163,12 +205,10 @@ router.get('/:id/questions', async (req: Request, res: Response) => {
 /**
  * POST /api/quizzes/submit
  *
- * Ingests a payload array container tracking question scores.
- * Protected by user role middleware validation guards.
- * Server-side controller parses cumulative parameters, assigns a
- * non-diagnostic band string from src/lib/wellbeing.ts,
- * stores values to the QuizResult database table using Prisma,
- * and responds with the processed database object.
+ * Accepts only the quizzes the student app offers (src/lib/quizScoring.ts).
+ * The score and the non-diagnostic band label are worked out here from the
+ * student's answers; the title's score, label, category and max the client
+ * sends are ignored. Stores a QuizResult and responds with it.
  */
 router.post(
   '/submit',
@@ -182,135 +222,71 @@ router.post(
         return;
       }
 
-      let quizId = req.body.quizId || req.query.quizId;
-      const quizTitle = req.body.quizTitle;
-
-      // Non-string ids/titles used to reach Prisma and come back as a 500.
-      if ((quizId !== undefined && typeof quizId !== 'string') || (quizTitle !== undefined && typeof quizTitle !== 'string')) {
-        res.status(400).json({ error: 'quizId and quizTitle must be strings' });
+      const parsedBody = SubmitBody.safeParse(req.body);
+      if (!parsedBody.success) {
+        res.status(400).json({ error: 'Invalid quiz submission' });
         return;
       }
-      const quizCategory = req.body.quizCategory || req.body.category;
-      const maxScore = req.body.maxScore;
+      const body = parsedBody.data as Record<string, unknown>;
 
-      let quiz = null;
-
-      if (quizId) {
-        quiz = await prisma.quiz.findUnique({
-          where: { id: quizId },
-        });
-      }
-
-      if (!quiz && quizTitle) {
-        // Find existing quiz by title
-        quiz = await prisma.quiz.findFirst({
-          where: { title: quizTitle },
-        });
-        if (!quiz) {
-          // Auto-create the quiz record in the database
-          quiz = await prisma.quiz.create({
-            data: {
-              title: quizTitle,
-              category: quizCategory || 'General',
-              totalQuestions: req.body.totalQuestions || 1,
-              maxScore: typeof maxScore === 'number' ? maxScore : 100,
-              description: req.body.description || 'Self-reflection interactive test',
-            },
-          });
-        }
-        quizId = quiz.id;
-      }
-
-      // Fallback: fetch the first Quiz from the database if not found/provided
-      if (!quiz && !quizId) {
-        const defaultQuiz = await prisma.quiz.findFirst({
-          orderBy: { createdAt: 'asc' },
-        });
-        if (defaultQuiz) {
-          quiz = defaultQuiz;
-          quizId = defaultQuiz.id;
-        } else {
-          res.status(404).json({ error: 'No quiz found to associate this submission with' });
-          return;
+      // Only the quizzes the app offers. A title or id the server does not know
+      // is refused: it no longer creates a Quiz row from what a client typed.
+      let known: KnownQuiz | null = null;
+      let quiz: { id: string; title: string; category: string; maxScore: number } | null = null;
+      if (typeof body.quizId === 'string' && body.quizId) {
+        const byId = await prisma.quiz.findUnique({ where: { id: body.quizId } });
+        const k = knownQuizForTitle(byId?.title);
+        if (byId && k) {
+          known = k;
+          quiz = byId;
         }
       }
-
-      let overallScore = typeof req.body.overallScore === 'number' && Number.isFinite(req.body.overallScore)
-        ? req.body.overallScore
-        : null;
-      let classification = req.body.classification;
-
-      if (overallScore === null) {
-        // Parse from answers / scores payload
-        let scoresArray: any[] = [];
-        if (Array.isArray(req.body)) {
-          scoresArray = req.body;
-        } else if (req.body && Array.isArray(req.body.answers)) {
-          scoresArray = req.body.answers;
-        } else if (req.body && Array.isArray(req.body.scores)) {
-          scoresArray = req.body.scores;
-        } else if (req.body && typeof req.body.answers === 'object') {
-          scoresArray = Object.entries(req.body.answers).map(([key, value]) => ({
-            questionId: key,
-            score: Number(value),
-          }));
-        }
-
-        if (scoresArray && scoresArray.length > 0) {
-          overallScore = 0;
-          for (const item of scoresArray) {
-            if (typeof item === 'number') {
-              overallScore += item;
-            } else if (item && typeof item === 'object') {
-              const scoreVal = item.score !== undefined ? item.score : (item.points !== undefined ? item.points : item.value);
-              if (typeof scoreVal === 'number') {
-                overallScore += scoreVal;
-              } else if (typeof scoreVal === 'string') {
-                const parsed = parseInt(scoreVal, 10);
-                if (!isNaN(parsed)) {
-                  overallScore += parsed;
-                }
-              }
-            }
+      if (!quiz && typeof body.quizTitle === 'string') {
+        known = knownQuizForTitle(body.quizTitle);
+        if (known) {
+          // The row the title names (an older title keeps its own row), else the canonical one.
+          const candidates = Array.from(new Set([body.quizTitle.trim(), known.title]));
+          for (const title of candidates) {
+            quiz = await prisma.quiz.findFirst({ where: { title }, orderBy: { createdAt: 'asc' } });
+            if (quiz) break;
+          }
+          if (!quiz) {
+            // Created from the server's own table, never from the request.
+            quiz = await prisma.quiz.create({
+              data: {
+                title: known.title,
+                category: known.category,
+                totalQuestions: known.totalQuestions,
+                maxScore: known.maxScore,
+                description: known.description,
+              },
+            });
           }
         }
       }
-
-      if (overallScore === null) {
-        res.status(400).json({ error: 'Payload must contain overallScore or a non-empty array of question scores/answers' });
+      if (!quiz || !known) {
+        res.status(400).json({ error: 'Unknown quiz' });
         return;
       }
+      const quizId = quiz.id;
 
-      // Assign a non-diagnostic band string if the client did not send one.
-      // See src/lib/wellbeing.ts: this used to emit 'Severe Depression' at a
-      // score of 13 out of 15 on a five-question instrument, which is a
-      // diagnosis this service cannot make. Cut points are unchanged.
-      if (!classification && quiz) {
-        const isWellbeingCheckin =
-          quiz.title.toLowerCase().includes('phq-9') ||
-          quiz.title.toLowerCase().includes('wellbeing check-in') ||
-          quiz.category.toLowerCase().includes('clinical') ||
-          quiz.category.toLowerCase().includes('self-check');
-
-        if (isWellbeingCheckin && quiz.maxScore === WELLBEING_MAX_SCORE) {
-          classification = bandFor(overallScore).label;
-        } else {
-          const pct = quiz.maxScore > 0 ? (overallScore / quiz.maxScore) * 100 : 0;
-          classification = bandForPercent(pct);
-        }
+      // Score, label and stored answers come from the student's answers alone.
+      const derived = deriveResult(known, body);
+      if (!derived.ok) {
+        res.status(400).json({ error: derived.error });
+        return;
       }
+      const { overallScore, classification, answers: submittedAnswers } = derived;
 
-      // The old code had an explicit override here that forced
-      // 'Severe Depression' whenever a "phq-9" titled quiz scored above 15.
-      // It was unreachable for the five-question instrument (its max IS 15) and
-      // it was a diagnosis either way, so it is gone rather than rescored.
-
-      const labelForStore = classification || 'Completed';
-      const submittedAnswers = req.body.answers || req.body.scores || req.body || null;
+      // Recall wins: free text anywhere in the raw answers that reads as a crisis
+      // means no AI text for this result (the stored answers hold none of it).
+      const rawCrisis = [...collectStrings(body.answers), ...(typeof body.classification === 'string' ? [body.classification] : [])].some(
+        (t) => detectCrisis(t).isCrisis
+      );
 
       // A retried identical submit (the app times out at 15 s and the student
       // taps again) returns the row that was already saved instead of a copy.
-      const duplicate = await findRecentDuplicate(userId, quizId!, overallScore, labelForStore, submittedAnswers);
+      const duplicate = await findRecentDuplicate(userId, quizId, overallScore, classification, submittedAnswers);
       if (duplicate) {
         const dup = parseStoredClassification(duplicate.classification);
         res.status(200).json({
@@ -326,10 +302,11 @@ router.post(
       const deadlineAt = Date.now() + SUBMIT_AI_BUDGET_MS;
       const aiFeedbackResult: QuizFeedback | null = await withDeadline(
         generateSubmitFeedback({
-          title: quiz?.title || quizTitle || '',
-          maxScore: quiz?.maxScore || (typeof maxScore === 'number' ? maxScore : 100),
+          title: known.title,
+          maxScore: known.maxScore,
           overallScore,
-          answers: req.body?.answers,
+          answers: submittedAnswers,
+          rawCrisis,
           deadlineAt,
         }),
         SUBMIT_AI_BUDGET_MS
@@ -337,7 +314,7 @@ router.post(
 
       // Always serialize to JSON string to record detailed answers
       const storedClassification = JSON.stringify({
-        classification: classification || 'Completed',
+        classification,
         aiFeedback: aiFeedbackResult,
         answers: submittedAnswers,
       });
@@ -346,7 +323,7 @@ router.post(
       const quizResult = await prisma.quizResult.create({
         data: {
           userId,
-          quizId: quizId!,
+          quizId,
           overallScore,
           classification: storedClassification,
         },
