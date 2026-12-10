@@ -101,6 +101,18 @@ describe('GET /api/students/hotlines verified corrections', () => {
     const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
     expect(list.some((h) => h.country === 'Canada' && h.phone === '988')).toBe(true);
   });
+
+  it('lists the MSP emotional support line 171 (option 6) for Ecuador, and nothing else there', async () => {
+    const list: H[] = (await request(app).get('/api/students/hotlines')).body.hotlines;
+    const ec = list.filter((h) => h.country === 'Ecuador');
+    expect(ec).toHaveLength(1);
+    expect(ec[0].name).toBe('Línea de Apoyo Emocional (MSP)');
+    expect(ec[0].phone).toBe('171');
+    expect(ec[0].description).toMatch(/option 6/);
+    expect(ec[0].description).toMatch(/Ministerio de Salud Pública/);
+    // Hours are not verified, so the entry must not claim round-the-clock cover.
+    expect(ec[0].description).not.toMatch(/24\s*(\/|hours|h\b)|24-hour|round the clock|always available/i);
+  });
 });
 
 describe('GET /api/students/hotlines text lines', () => {
