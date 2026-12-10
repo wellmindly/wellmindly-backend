@@ -84,6 +84,27 @@ that needs it; the hook applies it before the new code serves traffic.
   instance and cut over, only with the owner.
 - A failing hook blocks all deploys until fixed or disabled (kill switch above).
 
+## Erasure from AdminModerationLog
+
+`AdminModerationLog` is append-only: a trigger (`AdminModerationLog_append_only`)
+rejects every UPDATE and DELETE, so the app and the API can never remove a row.
+It holds only ids, actions, admin id and name, and a `hasNote` flag (never post
+text or admin notes; those live in `AuditLog` and the Talk tables, which can be
+erased). If rows must still be erased (for example an erasure request naming an
+admin), that needs the owner and is done in a migration, never by hand:
+
+1. Snapshot the database first (infra Operations workflow, `snapshot-database`).
+2. Write a migration that, in one transaction, disables the trigger, deletes
+   exactly the rows concerned, and re-enables the trigger:
+   ```sql
+   ALTER TABLE "AdminModerationLog" DISABLE TRIGGER "AdminModerationLog_append_only";
+   DELETE FROM "AdminModerationLog" WHERE "actorId" = '<id>';  -- the exact rows only
+   ALTER TABLE "AdminModerationLog" ENABLE TRIGGER "AdminModerationLog_append_only";
+   ```
+3. Ship it as its own PR with the owner's approval; the predeploy hook applies
+   it. Check afterwards that the trigger is enabled again
+   (`SELECT tgenabled FROM pg_trigger WHERE tgname = 'AdminModerationLog_append_only'` returns `O`).
+
 ## Other schema writers
 
 The app still runs some boot-time `CREATE ... IF NOT EXISTS` code
