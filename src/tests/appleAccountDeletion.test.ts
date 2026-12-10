@@ -107,7 +107,7 @@ describe('POST /api/auth/apple/callback: storing the refresh token', () => {
 
   const idToken = () =>
     jwt.sign(
-      { iss: 'https://appleid.apple.com', aud: 'com.wellmindly.app', sub: 'sub-1', email: user.email, email_verified: 'true', nonce: 'n1' },
+      { iss: 'https://appleid.apple.com', aud: 'com.wellmindly.app', sub: 'sub-1', email: user.email, email_verified: 'true', nonce: crypto.createHash('sha256').update('n1').digest('hex') },
       key,
       { algorithm: 'RS256', keyid: 'kid1', expiresIn: '5m' }
     );
