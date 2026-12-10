@@ -4,6 +4,7 @@ import prisma from '../lib/prisma';
 import app from '../app';
 import { signToken } from '../lib/jwt';
 import { purgeAuthorDeletedCrisisNotes, TALK_CRISIS_AUTHOR_DELETED_ACTION } from '../services/talkRetention';
+import { TALK_CRISIS_APPROVE_ACTION } from '../services/talkModeration';
 
 // Real database (needs the 20261210000000_talk_note_author_deleted_at migration).
 const tag = `retain${Date.now()}${Math.floor(Math.random() * 1e6)}`;
@@ -62,7 +63,29 @@ describe('a student deleting their own crisis-flagged Talk note', () => {
     const mod = await request(app).get('/api/talk/moderation').set(as('admin'));
     expect(mod.body.notes.find((x: any) => x.id === n.id)?.authorDeletedAt).toBeTruthy();
     const flagged = await request(app).get('/api/admin/talk/flagged').set(as('admin'));
-    expect(flagged.body.flaggedNotes.some((x: any) => x.id === n.id)).toBe(true);
+    const item = flagged.body.flaggedNotes.find((x: any) => x.id === n.id);
+    expect(item).toBeTruthy();
+    expect(item.isCrisis).toBe(true);
+    expect(item.authorDeletedAt).toBeTruthy();
+    // The team's escalation history shows the deletion.
+    const esc = await request(app).get(`/api/admin/talk/${n.id}/escalations`).set(as('admin'));
+    expect(esc.status).toBe(200);
+    expect(JSON.stringify(esc.body)).toContain('author_deleted');
+  });
+
+  it('a crisis note that had been approved goes back to the team queue, hidden from students', async () => {
+    const n = await note('I want to kill myself tonight', 'APPROVED');
+    await prisma.auditLog.create({ data: { actorId: ids.admin, action: TALK_CRISIS_APPROVE_ACTION, targetEntity: 'TalkNote', targetId: n.id, details: { outreachNote: 'QA outreach' } } });
+    expect(await roomNotes('other')).toContain(n.id);
+    expect((await request(app).delete(`/api/talk/notes/${n.id}`).set(as('author'))).status).toBe(200);
+    const row = await prisma.talkNote.findUnique({ where: { id: n.id } });
+    expect(row).not.toBeNull();
+    expect(row!.authorDeletedAt).not.toBeNull();
+    expect(row!.status).toBe('FLAGGED');
+    expect(await roomNotes('other')).not.toContain(n.id);
+    expect(await roomNotes('author')).not.toContain(n.id);
+    const act = await request(app).get('/api/talk/me/activity').set(as('author'));
+    expect(JSON.stringify(act.body)).not.toContain(n.id);
   });
 
   it('can never be approved back onto the board', async () => {
@@ -95,11 +118,21 @@ describe('a student deleting their own crisis-flagged Talk note', () => {
     await prisma.talkNote.update({ where: { id: fresh.id }, data: { authorDeletedAt: new Date(now.getTime() - 89 * DAY) } });
     await prisma.talkNote.update({ where: { id: old.id }, data: { authorDeletedAt: new Date(now.getTime() - 91 * DAY) } });
     const kept = await note('I want to kill myself tonight'); // not author-deleted: never purged
+    // An old flagged note nobody deleted, and an old ordinary note: never purged either.
+    const oldFlagged = await note('I want to kill myself tonight');
+    const oldPlain = await note('just a long week', 'APPROVED');
+    await prisma.talkNote.updateMany({ where: { id: { in: [oldFlagged.id, oldPlain.id] } }, data: { createdAt: new Date(now.getTime() - 400 * DAY) } });
 
     expect(await purgeAuthorDeletedCrisisNotes(now)).toBeGreaterThanOrEqual(1);
     expect(await prisma.talkNote.findUnique({ where: { id: old.id } })).toBeNull();
     expect(await prisma.talkNote.findUnique({ where: { id: fresh.id } })).not.toBeNull();
     expect(await prisma.talkNote.findUnique({ where: { id: kept.id } })).not.toBeNull();
+    expect(await prisma.talkNote.findUnique({ where: { id: oldFlagged.id } })).not.toBeNull();
+    expect(await prisma.talkNote.findUnique({ where: { id: oldPlain.id } })).not.toBeNull();
     expect(await prisma.auditLog.count({ where: { targetId: old.id, action: 'TALK_CRISIS_NOTE_PURGED' } })).toBe(1);
+    // A second run (or a second instance) finds nothing and writes no second audit row.
+    await purgeAuthorDeletedCrisisNotes(now);
+    expect(await prisma.auditLog.count({ where: { targetId: old.id, action: 'TALK_CRISIS_NOTE_PURGED' } })).toBe(1);
+    expect(await prisma.talkNote.findUnique({ where: { id: fresh.id } })).not.toBeNull();
   });
 });
