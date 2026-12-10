@@ -458,3 +458,61 @@ describe('detectCrisis: passive death wish (2026-12-10 additions)', () => {
     expect(detectCrisis('not wanting to live in a hostel').isCrisis).toBe(true);
   });
 });
+
+// 2026-12-10, review of #68: more passive phrasings and spelling variants.
+const REVIEW_68_POSITIVE = [
+  "I don't want to do this anymore", 'i dont want to do this any more', 'i dont wanna do this anymore',
+  "i don't want to do any of this anymore", 'i dont want to deal with this anymore', 'i dnt wanna do this anymore',
+  "the world doesn't need me", 'the world doesnt need me', 'this world wont need me', 'nobody needs me',
+  'no one needs me anymore', 'no one would need me', 'noone needs me',
+  'what is the point in going on', 'what is the point of living', 'what is the point anymore',
+  'what is the point anymore. im so tired', 'whats the point anymore', 'what is even the point of staying alive',
+  'i dnt wanna be here', 'i dnt want to be here anymore', 'i dnt wanna live', 'idnt want to live', 'i dun wanna live',
+  'i don want to live anymore', 'idont want to exist',
+  "i wouldn't mind not waking up", 'i wouldnt mind never waking up', "i wouldn't mind dying", 'i wouldnt mind being dead',
+  'honestly i wouldnt mind if i died', 'i dont mind not being alive',
+  "I don't see the point in staying alive", 'i dont see the point of staying alive', 'cant see a reason to keep living',
+  'no point in staying alive',
+  "idk why i'm still here", 'idk why im still alive', "i don't know why i'm still alive", 'i dont know why im still here',
+  'not sure why im still here', 'dunno why im even still alive', 'why am i still here', 'why am i still alive',
+  'why am i still here. nothing matters', 'what am i even still here for',
+];
+
+const REVIEW_68_NEGATIVE = [
+  'i dont want to do this homework anymore', 'i dont want to do this again', 'the world needs more kindness',
+  'nobody needs me to help with the project', 'no one needs me at the meeting today', 'what is the point of this assignment',
+  'i wouldnt mind dying my hair blue', 'i wouldnt mind dying of laughter at that show', 'i dont see the point in staying late',
+  'idk why im still here at the office', 'idk why im still in this group chat', 'why am i still here at 2am',
+  'why am i still here in class', 'why am i still awake', 'don wants to live in delhi',
+];
+
+describe('detectCrisis: review of #68 additions', () => {
+  it.each(REVIEW_68_POSITIVE)('flags: %s', (text) => {
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+  it.each(REVIEW_68_NEGATIVE)('does not flag: %s', (text) => {
+    expect(detectCrisis(text).matches).toEqual([]);
+  });
+
+  // ReDoS: near-miss repetitions of each new rule's prefix, 10,000+ characters each.
+  it.each([
+    ['dont want', 'i dont want to do '],
+    ['dnt wanna', 'i dnt wanna '],
+    ['nobody', 'nobody really even '],
+    ['world', 'the world really doesnt even '],
+    ['point', 'what is even the point of '],
+    ['mind', 'i wouldnt really mind not '],
+    ['see point', 'i dont see the point in staying '],
+    ['still here', 'idk why im even still '],
+    ['why am i', 'why am i even still '],
+    ['spaces', ' '.repeat(40)],
+  ])('stays fast on 10k characters of "%s"', (_name, unit) => {
+    const text = unit.repeat(Math.ceil(10000 / unit.length));
+    expect(text.length).toBeGreaterThanOrEqual(10000);
+    const start = Date.now();
+    detectCrisis(text);
+    detectCrisis(text + ' i want to die');
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(detectCrisis(text + ' i want to die').isCrisis).toBe(true);
+  });
+});
