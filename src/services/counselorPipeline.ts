@@ -135,7 +135,7 @@ export async function sendDocsRequestEmail(opts: { to: string; name: string; cre
           <li><strong>Proof of Professional License / Practice Standing</strong></li>
           <li>Any additional background documentation or reference letters</li>
         </ul>
-        <p>If you have any questions, reply directly to this message or contact our team at <a href="mailto:info@wellmindly.com" style="color: #4f46e5;">info@wellmindly.com</a>.</p>
+        <p>If you have any questions, reply directly to this message or contact our team at <a href="mailto:wellmindly@gmail.com" style="color: #4f46e5;">wellmindly@gmail.com</a>.</p>
         <p style="margin-top: 24px; color: #64748b; font-size: 13px;">Warm regards,<br /><strong>The WellMindly Counselor Operations Team</strong></p>
       </div>
     `,

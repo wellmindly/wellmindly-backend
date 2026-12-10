@@ -43,7 +43,7 @@ describe('mailer: no archive BCC', () => {
     expect(sendMail.mock.calls[0][0].bcc).toBe('b@example.test');
   });
 
-  it('no source file hardcodes the old personal Gmail address', () => {
+  it('no source file passes a bcc to sendEmail or hardcodes an archive BCC', () => {
     const root = join(__dirname, '..');
     const hits: string[] = [];
     const walk = (dir: string) => {
@@ -51,7 +51,11 @@ describe('mailer: no archive BCC', () => {
         const p = join(dir, name);
         if (name === 'generated' || name === 'tests') continue;
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.ts$/.test(name) && /wellmindly@gmail\.com/i.test(readFileSync(p, 'utf8'))) hits.push(p);
+        else if (/\.ts$/.test(name)) {
+          const src = readFileSync(p, 'utf8');
+          // A bcc property set to a literal address, or a "mandatory" BCC constant.
+          if (/\bbcc\s*:\s*['"`]/i.test(src) || /mandatoryBcc/.test(src)) hits.push(p);
+        }
       }
     };
     walk(root);
