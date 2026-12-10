@@ -25,31 +25,65 @@ export function parseOutreachNote(raw: unknown): string | null {
   return note;
 }
 
+export interface CrisisCheckPost {
+  id: string;
+  content: string;
+  status: TalkStatus | string;
+  moderationReason: string | null;
+  /** Notes only. */
+  isReported?: boolean;
+}
+
 /**
- * Whether a TalkMindly post was flagged for crisis language, by any route: the
- * deterministic detector on its text, the automatic crisis-flag audit row, an
- * admin "crisis" escalation, a safety moderation reason, or a student report
- * with a safety reason. Recall wins: any one signal is enough.
+ * Which of these TalkMindly posts were flagged for crisis language, by any
+ * route: the deterministic detector on the text, status FLAGGED with a safety
+ * moderation reason, an automatic crisis-flag or admin crisis-escalation audit
+ * row, a student report with a safety reason, or a note marked reported with
+ * no student report behind it (only automated crisis moderation does that, on
+ * the note or on one of its replies, so it holds even when the AI's free-text
+ * reason never says "crisis" and the audit row was not written). Recall wins: any one signal
+ * is enough. Two queries however many posts (audit rows and reports, batched).
  */
+export async function crisisFlaggedIds(entity: TalkEntity, posts: CrisisCheckPost[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const p of posts) {
+    if (detectCrisis(p.content).isCrisis) out.add(p.id);
+    else if (p.status === TalkStatus.FLAGGED && isSafetyReason(p.moderationReason)) out.add(p.id);
+  }
+  const rest = posts.map((p) => p.id).filter((id) => !out.has(id));
+  if (rest.length === 0) return out;
+
+  const [audits, reports] = await Promise.all([
+    prisma.auditLog.findMany({
+      where: { targetId: { in: rest }, action: { in: [TALK_AUTO_FLAG_ACTION, TALK_ESCALATE_ACTIONS.crisis] } },
+      select: { targetId: true },
+    }),
+    prisma.talkReport.findMany({
+      where: entity === 'TalkNote' ? { noteId: { in: rest } } : { replyId: { in: rest } },
+      select: { noteId: true, replyId: true, reason: true },
+    }),
+  ]);
+  for (const a of audits) if (a.targetId) out.add(a.targetId);
+  const reported = new Set<string>();
+  for (const r of reports) {
+    const id = entity === 'TalkNote' ? r.noteId : r.replyId;
+    if (!id) continue;
+    reported.add(id);
+    if (isSafetyReason(r.reason)) out.add(id);
+  }
+  if (entity === 'TalkNote') {
+    for (const p of posts) if (p.isReported && !reported.has(p.id)) out.add(p.id);
+  }
+  return out;
+}
+
+/** Single-post form of crisisFlaggedIds. */
 export async function isCrisisFlagged(entity: TalkEntity, id: string): Promise<boolean> {
   const post = entity === 'TalkNote'
-    ? await prisma.talkNote.findUnique({ where: { id }, select: { content: true, status: true, moderationReason: true } })
-    : await prisma.talkReply.findUnique({ where: { id }, select: { content: true, status: true, moderationReason: true } });
+    ? await prisma.talkNote.findUnique({ where: { id }, select: { id: true, content: true, status: true, moderationReason: true, isReported: true } })
+    : await prisma.talkReply.findUnique({ where: { id }, select: { id: true, content: true, status: true, moderationReason: true } });
   if (!post) return false;
-  if (detectCrisis(post.content).isCrisis) return true;
-  if (post.status === TalkStatus.FLAGGED && isSafetyReason(post.moderationReason)) return true;
-
-  const audit = await prisma.auditLog.findFirst({
-    where: { targetId: id, action: { in: [TALK_AUTO_FLAG_ACTION, TALK_ESCALATE_ACTIONS.crisis] } },
-    select: { id: true },
-  });
-  if (audit) return true;
-
-  const reports = await prisma.talkReport.findMany({
-    where: entity === 'TalkNote' ? { noteId: id } : { replyId: id },
-    select: { reason: true },
-  });
-  return reports.some((r) => isSafetyReason(r.reason));
+  return (await crisisFlaggedIds(entity, [post])).has(id);
 }
 
 /** Audit row for approving a crisis-flagged post; written in the same transaction as the status change. */
