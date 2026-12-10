@@ -124,7 +124,7 @@ router.post('/sessions/book', async (req: AuthenticatedRequest, res: Response) =
     return;
   }
 
-  // Server-side guard: Only verified university students or bypass accounts can book 1-on-1 human coaching
+  // Server-side guard: Only verified university students or bypass accounts can book 1-on-1 human counseling
   let userEmail = req.user?.email;
   if (!userEmail && req.user?.sub) {
     const u = await prisma.user.findUnique({
