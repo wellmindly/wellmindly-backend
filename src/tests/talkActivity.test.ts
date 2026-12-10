@@ -52,7 +52,7 @@ describe('GET /api/talk/me/activity', () => {
   it('only looks at the caller\'s own APPROVED notes', async () => {
     await get();
     const arg = mockNoteFindMany.mock.calls[0][0];
-    expect(arg.where).toEqual({ userId: 'student-1', status: 'APPROVED' });
+    expect(arg.where).toEqual({ userId: 'student-1', status: 'APPROVED', authorDeletedAt: null });
     expect(arg.take).toBeLessThanOrEqual(100);
   });
 

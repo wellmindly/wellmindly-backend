@@ -17,6 +17,7 @@ import v1CounselorsRouter from './routes/v1/counselors';
 import v1StudentsRouter from './routes/v1/students';
 import { cloudfrontClientIp } from './middleware/cloudfrontClientIp';
 import { startReminderScheduler } from './utils/reminderService';
+import { startTalkRetentionScheduler } from './services/talkRetention';
 import { ensureContactRequestSchema } from './services/contactSchema';
 
 const app = express();
@@ -279,6 +280,9 @@ if (env.ENABLE_REMINDER_SCHEDULER) {
 } else {
   console.log('Reminder scheduler disabled (ENABLE_REMINDER_SCHEDULER=false)');
 }
+
+// Purges crisis-flagged Talk notes 90 days after their author deleted them.
+if (!process.env.VITEST) startTalkRetentionScheduler();
 
 app.listen(process.env.PORT || env.PORT, () => {
   console.log(`Server is running on port ${env.PORT}`);

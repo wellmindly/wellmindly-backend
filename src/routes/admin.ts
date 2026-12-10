@@ -19,7 +19,9 @@ import {
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
   TALK_CRISIS_APPROVE_ACTION,
+  AUTHOR_DELETED_APPROVE_ERROR,
 } from '../services/talkModeration';
+import { TALK_CRISIS_AUTHOR_DELETED_ACTION } from '../services/talkRetention';
 import { uploadToS3 } from '../utils/s3';
 import { logAuditEvent } from '../utils/auditLogger';
 import { parseImageUpload } from '../utils/imageUpload';
@@ -807,7 +809,7 @@ router.get(
       const rows = await prisma.auditLog.findMany({
         where: {
           targetId: req.params.id as string,
-          action: { in: [...Object.values(TALK_ESCALATE_ACTIONS), TALK_AUTO_FLAG_ACTION, TALK_CRISIS_APPROVE_ACTION] },
+          action: { in: [...Object.values(TALK_ESCALATE_ACTIONS), TALK_AUTO_FLAG_ACTION, TALK_CRISIS_APPROVE_ACTION, TALK_CRISIS_AUTHOR_DELETED_ACTION] },
         },
         orderBy: { createdAt: 'desc' },
         take: 100,
@@ -819,7 +821,7 @@ router.get(
           return {
             id: r.id,
             action: r.action,
-            kind: d.kind ?? (r.action === TALK_AUTO_FLAG_ACTION ? 'auto' : r.action === TALK_CRISIS_APPROVE_ACTION ? 'approved' : null),
+            kind: d.kind ?? (r.action === TALK_AUTO_FLAG_ACTION ? 'auto' : r.action === TALK_CRISIS_APPROVE_ACTION ? 'approved' : r.action === TALK_CRISIS_AUTHOR_DELETED_ACTION ? 'author_deleted' : null),
             note: d.note ?? d.outreachNote ?? null,
             actorId: r.actorId,
             actorName: r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : null,
@@ -850,6 +852,15 @@ router.post(
       if (!['APPROVE', 'REJECT', 'DELETE'].includes(action)) {
         res.status(400).json({ error: 'Invalid resolution action' });
         return;
+      }
+
+      // A crisis note its author deleted must never go back on the board.
+      if (action === 'APPROVE' && type === 'note') {
+        const n = await prisma.talkNote.findUnique({ where: { id }, select: { authorDeletedAt: true } });
+        if (n?.authorDeletedAt) {
+          res.status(409).json({ error: AUTHOR_DELETED_APPROVE_ERROR, code: 'AUTHOR_DELETED' });
+          return;
+        }
       }
 
       // Approving a crisis-flagged post needs the admin's note of the outreach
