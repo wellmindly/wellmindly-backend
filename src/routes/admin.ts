@@ -12,6 +12,13 @@ import {
   TALK_AUTO_FLAG_ACTION,
   sendEscalationEmail,
 } from '../services/talkEscalation';
+import {
+  isCrisisFlagged,
+  parseOutreachNote,
+  crisisApprovalAudit,
+  OUTREACH_NOTE_REQUIRED_ERROR,
+  TALK_CRISIS_APPROVE_ACTION,
+} from '../services/talkModeration';
 import { uploadToS3 } from '../utils/s3';
 import { logAuditEvent } from '../utils/auditLogger';
 import { parseImageUpload } from '../utils/imageUpload';
@@ -789,7 +796,7 @@ router.get(
       const rows = await prisma.auditLog.findMany({
         where: {
           targetId: req.params.id as string,
-          action: { in: [...Object.values(TALK_ESCALATE_ACTIONS), TALK_AUTO_FLAG_ACTION] },
+          action: { in: [...Object.values(TALK_ESCALATE_ACTIONS), TALK_AUTO_FLAG_ACTION, TALK_CRISIS_APPROVE_ACTION] },
         },
         orderBy: { createdAt: 'desc' },
         take: 100,
@@ -797,12 +804,12 @@ router.get(
       });
       res.status(200).json({
         escalations: rows.map((r) => {
-          const d = (r.details || {}) as { kind?: string; note?: string | null; source?: string };
+          const d = (r.details || {}) as { kind?: string; note?: string | null; source?: string; outreachNote?: string };
           return {
             id: r.id,
             action: r.action,
-            kind: d.kind ?? (r.action === TALK_AUTO_FLAG_ACTION ? 'auto' : null),
-            note: d.note ?? null,
+            kind: d.kind ?? (r.action === TALK_AUTO_FLAG_ACTION ? 'auto' : r.action === TALK_CRISIS_APPROVE_ACTION ? 'approved' : null),
+            note: d.note ?? d.outreachNote ?? null,
             actorId: r.actorId,
             actorName: r.actor ? `${r.actor.firstName} ${r.actor.lastName}`.trim() : null,
             createdAt: r.createdAt,
@@ -827,19 +834,36 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const { type, id } = req.params as { type: 'note' | 'reply'; id: string };
-      const { action } = (req.body || {}) as { action: 'APPROVE' | 'REJECT' | 'DELETE' };
+      const { action, outreachNote } = (req.body || {}) as { action: 'APPROVE' | 'REJECT' | 'DELETE'; outreachNote?: unknown };
 
       if (!['APPROVE', 'REJECT', 'DELETE'].includes(action)) {
         res.status(400).json({ error: 'Invalid resolution action' });
         return;
       }
 
+      // Approving a crisis-flagged post needs the admin's note of the outreach
+      // done, stored in the audit log in the same transaction as the approval.
+      let crisisAudit: ReturnType<typeof crisisApprovalAudit> | null = null;
+      if (action === 'APPROVE' && (type === 'note' || type === 'reply')) {
+        const entity = type === 'note' ? 'TalkNote' : 'TalkReply';
+        if (await isCrisisFlagged(entity, id)) {
+          const note = parseOutreachNote(outreachNote);
+          if (!note) {
+            res.status(400).json({ error: OUTREACH_NOTE_REQUIRED_ERROR, code: 'OUTREACH_NOTE_REQUIRED' });
+            return;
+          }
+          crisisAudit = crisisApprovalAudit({ actorId: req.user!.sub, entity, id, outreachNote: note, ipAddress: req.ip, via: 'admin/talk/flagged' });
+        }
+      }
+
       if (type === 'note') {
         if (action === 'APPROVE') {
-          await prisma.talkNote.update({
+          const update = prisma.talkNote.update({
             where: { id },
             data: { status: TalkStatus.APPROVED, moderationReason: null }
           });
+          if (crisisAudit) await prisma.$transaction([update, crisisAudit]);
+          else await update;
         } else if (action === 'REJECT') {
           await prisma.talkNote.update({
             where: { id },
@@ -850,10 +874,12 @@ router.post(
         }
       } else if (type === 'reply') {
         if (action === 'APPROVE') {
-          await prisma.talkReply.update({
+          const update = prisma.talkReply.update({
             where: { id },
             data: { status: TalkStatus.APPROVED, moderationReason: null }
           });
+          if (crisisAudit) await prisma.$transaction([update, crisisAudit]);
+          else await update;
         } else if (action === 'REJECT') {
           await prisma.talkReply.update({
             where: { id },

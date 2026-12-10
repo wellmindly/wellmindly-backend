@@ -8,6 +8,13 @@ import { TalkStatus, ReactionType } from '../generated/prisma/enums';
 import { notifyAutoCrisisFlag, notifyUnsavedCrisis, notifyProfileCrisis } from '../services/talkEscalation';
 import { validateNickname } from '../lib/nickname';
 import { isValidTalkAvatar, safeTalkAvatar, prepareBio } from '../lib/talkProfile';
+import {
+  isSafetyReason,
+  isCrisisFlagged,
+  parseOutreachNote,
+  crisisApprovalAudit,
+  OUTREACH_NOTE_REQUIRED_ERROR,
+} from '../services/talkModeration';
 
 const router = Router();
 
@@ -19,7 +26,6 @@ export const REPLY_MAX_CHARS = 500;
 // the normal cap, so the team reads what the student wrote. Beyond this it is cut.
 const CRISIS_STORE_MAX_CHARS = 4000;
 const REPORT_HIDE_THRESHOLD = 2;
-const SAFETY_REASON_RE = /\b(crisis|self[\s_-]?harm|suicid\w*|safety|danger\w*|threat\w*)\b/i;
 
 type PreparedContent = { ok: true; content: string } | { ok: false; error: string };
 
@@ -86,8 +92,6 @@ function crisisProbe(raw: unknown): string {
 function cleanReason(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 500) : null;
 }
-const isSafetyReason = (reason: string | null) =>
-  !!reason && (SAFETY_REASON_RE.test(reason) || detectCrisis(reason).isCrisis);
 
 // Nickname changes: User has no "nickname changed at" column and updatedAt moves
 // on every unrelated update, so a hard once-a-week rule is not enforceable
@@ -1192,34 +1196,36 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const { type, itemId } = req.params;
-      const { action } = req.body as { action: 'approve' | 'reject' };
+      const { action, outreachNote } = (req.body || {}) as { action: 'approve' | 'reject'; outreachNote?: unknown };
 
       if (action !== 'approve' && action !== 'reject') {
         res.status(400).json({ error: 'Invalid moderation action' });
         return;
       }
-
-      if (type === 'note') {
-        const status = action === 'approve' ? TalkStatus.APPROVED : TalkStatus.REJECTED;
-        await prisma.talkNote.update({
-          where: { id: itemId as string },
-          data: {
-            status,
-            isReported: false,
-          },
-        });
-      } else if (type === 'reply') {
-        const status = action === 'approve' ? TalkStatus.APPROVED : TalkStatus.REJECTED;
-        await prisma.talkReply.update({
-          where: { id: itemId as string },
-          data: {
-            status,
-          },
-        });
-      } else {
+      if (type !== 'note' && type !== 'reply') {
         res.status(400).json({ error: 'Invalid moderation type' });
         return;
       }
+      const entity = type === 'note' ? 'TalkNote' : 'TalkReply';
+      const id = itemId as string;
+
+      // Approving a crisis-flagged post needs the admin's note of the outreach done.
+      let audit: ReturnType<typeof crisisApprovalAudit> | null = null;
+      if (action === 'approve' && (await isCrisisFlagged(entity, id))) {
+        const note = parseOutreachNote(outreachNote);
+        if (!note) {
+          res.status(400).json({ error: OUTREACH_NOTE_REQUIRED_ERROR, code: 'OUTREACH_NOTE_REQUIRED' });
+          return;
+        }
+        audit = crisisApprovalAudit({ actorId: req.user!.sub, entity, id, outreachNote: note, ipAddress: req.ip, via: 'talk/moderation' });
+      }
+
+      const status = action === 'approve' ? TalkStatus.APPROVED : TalkStatus.REJECTED;
+      const update = type === 'note'
+        ? prisma.talkNote.update({ where: { id }, data: { status, isReported: false } })
+        : prisma.talkReply.update({ where: { id }, data: { status } });
+      if (audit) await prisma.$transaction([update, audit]);
+      else await update;
 
       res.status(200).json({ success: true });
     } catch (err) {
