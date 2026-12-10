@@ -32,10 +32,9 @@ export interface EmailOptions {
   from?: string;
   /**
    * The email carries a credential: a sign-up / reset / deletion code, a
-   * password-reset link or a counselor invite link. Such mail is never BCC'd
-   * (the mandatory archive BCC used to put every user's codes in one Gmail
-   * inbox, i.e. whoever reads it could reset any account) and its code/link is
-   * not echoed by the console fallback in production logs.
+   * password-reset link or a counselor invite link. Such mail is never BCC'd,
+   * even when a caller passes `bcc`, and its code/link is not echoed by the
+   * console fallback in production logs.
    */
   sensitive?: boolean;
 }
@@ -58,17 +57,10 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
   const subject = headerSafe(options.subject);
   const bcc = Array.isArray(options.bcc) ? options.bcc.map(headerSafe) : options.bcc ? headerSafe(options.bcc) : options.bcc;
   const from = options.from ? headerSafe(options.from) : options.from;
-  const mandatoryBcc = 'wellmindly@gmail.com';
-  let finalBcc: string[] = [mandatoryBcc];
-  if (sensitive) {
-    finalBcc = [];
-  } else if (bcc) {
-    if (Array.isArray(bcc)) {
-      finalBcc = Array.from(new Set([...bcc, mandatoryBcc]));
-    } else {
-      finalBcc = Array.from(new Set([bcc, mandatoryBcc]));
-    }
-  }
+  // No archive BCC: platform mail goes only to its recipient. A caller may
+  // still BCC explicitly (never for sensitive mail); team notifications are
+  // sent To env.CONTACT_NOTIFY_TO instead.
+  const finalBcc: string[] = sensitive || !bcc ? [] : Array.from(new Set(Array.isArray(bcc) ? bcc : [bcc])).filter(Boolean);
 
   // Derive From address: explicit 'from' -> env.SMTP_FROM -> fallback
   let fromAddress = from || env.SMTP_FROM || 'WellMindly <onboarding@resend.dev>';
