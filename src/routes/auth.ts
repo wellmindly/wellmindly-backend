@@ -178,7 +178,7 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
       return;
     }
 
-    if (!nonce|| typeof nonce !== 'string') {
+    if (!nonce || typeof nonce !== 'string') {
       res.status(400).json({ error: 'nonce is required' });
       return;
     }
@@ -803,6 +803,8 @@ const deleteOtpStore = new OtpStore(undefined, 'otp_delete');
  */
 export async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
   const now = new Date();
+  // Covers self-deletion and admin removal; the transaction below clears the token.
+  await revokeStoredAppleToken(user.id);
   const [cancelled] = await prisma.$transaction([
     // Upcoming bookings cannot be honoured any more. RETURNING names exactly the rows this run
     // cancelled: a re-run, or a second deletion racing this one, gets no rows back (Postgres
@@ -893,8 +895,8 @@ export async function notifyStudentsOfCancelledSessions(sessions: { id: string; 
   );
 }
 
-async function deleteUserAndAssociatedData(userId: string) {
-  // 0. Revoke the Apple token first (guideline 5.1.1(v)). Best-effort: never blocks deletion.
+/** Revokes the stored Apple token (guideline 5.1.1(v)). A failed revocation never blocks deletion. */
+async function revokeStoredAppleToken(userId: string): Promise<void> {
   const appleUser = await prisma.user.findUnique({
     where: { id: userId },
     select: { appleId: true, appleRefreshToken: true },
@@ -903,7 +905,9 @@ async function deleteUserAndAssociatedData(userId: string) {
     const revoked = await revokeAppleToken(appleUser.appleRefreshToken);
     if (!revoked) console.warn(`Apple token revocation did not succeed for user ${userId}`);
   }
+}
 
+async function deleteUserAndAssociatedData(userId: string) {
   // 1. Delete student counselor sessions
   await prisma.counselorSession.deleteMany({
     where: { studentId: userId },
@@ -917,6 +921,9 @@ async function deleteUserAndAssociatedData(userId: string) {
   if (existing?.counselorProfile) {
     return await anonymiseCounselor(existing, existing.counselorProfile.id);
   }
+
+  // Revoke while the stored token still exists (counselors do this in anonymiseCounselor).
+  await revokeStoredAppleToken(userId);
 
   // 3. Unassign audit logs to preserve audit chain without orphan FK
   await prisma.auditLog.updateMany({
