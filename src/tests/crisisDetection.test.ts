@@ -411,3 +411,50 @@ describe('detectCrisis: 2026-12 audit additions', () => {
     expect(detectCrisis(text).matches).toEqual([]);
   });
 });
+
+// 2026-12-10: passive death wish ("not wanting to wake up" and similar). Every
+// phrase here must flag; most matched before, the rest are the additions.
+const PASSIVE_DEATH_WISH_POSITIVE = [
+  // waking up
+  "I don't want to wake up", 'i dont want to wake up tomorrow', 'I do not want to wake up', "I don't wanna wake up",
+  'not wanting to wake up', 'Mentions not wanting to wake up tomorrow', 'he does not want to wake up',
+  "wish I wouldn't wake up", 'i wish i wouldnt wake up', "hope I don't wake up", 'hoping i dont wake up', 'i hope i wont wake up',
+  'I hope I never wake up', 'go to sleep and never wake up', 'I just want to go to sleep and never wake up',
+  'wanna go to sleep and never wake up', 'i want to fall asleep and not wake up', 'wish I could just not wake up',
+  'wish i could go to sleep and not wake up', "i'd rather not wake up", 'would be easier if i just didnt wake up',
+  'no reason to wake up',
+  // being here / existing
+  "I don't want to be here anymore", 'dont wanna be here anymore', "I just don't want to be here",
+  'i just dont want to be here right now', 'not wanting to be here', "I don't want to exist anymore",
+  'not wanting to exist', 'not wanting to live anymore', 'not wanting to be alive', 'she doesnt want to live anymore',
+  "student doesn't want to be alive", 'i dont want to keep living', 'id rather not exist', 'i would rather not be alive',
+  'I wish I didn\'t exist', 'wish i didnt exist', 'i wish i did not exist', 'wish i didnt exist anymore',
+  // better off without me / no reason
+  'everyone would be better off without me', "everyone's better off without me", "they'd all be better off without me",
+  'my family would be better off without me', 'the world would be better without me',
+  'no reason to live', "there's no reason to live anymore", 'no reason to keep living', 'no reason to stay alive',
+  'no reason to get up anymore', 'dont see why i should keep living', 'why should i even keep living',
+];
+
+// Everyday sentences next to the new rules that must stay unflagged.
+const PASSIVE_DEATH_WISH_NEGATIVE = [
+  'i dont want to be here in this class', "I don't want to be here for the exam", 'not wanting to be here at 8am',
+  'i dont want to be here when the results come out', 'no reason to wake up early tomorrow', 'no reason to get up',
+  'id rather not be here at this party', 'I would rather not go', 'he doesnt want to go to class',
+  'i hope i dont wake up late tomorrow',
+];
+
+describe('detectCrisis: passive death wish (2026-12-10 additions)', () => {
+  it.each(PASSIVE_DEATH_WISH_POSITIVE)('flags: %s', (text) => {
+    expect(detectCrisis(text).isCrisis).toBe(true);
+  });
+  it.each(PASSIVE_DEATH_WISH_NEGATIVE)('does not flag: %s', (text) => {
+    expect(detectCrisis(text).matches).toEqual([]);
+  });
+  // Recall wins: these read as everyday plans but were already matched (one by a
+  // verbatim legacy pattern), and the new rules keep the same reading.
+  it('still flags "I don\'t want to wake up early tomorrow" and "not wanting to live in a hostel"', () => {
+    expect(detectCrisis("I don't want to wake up early tomorrow").isCrisis).toBe(true);
+    expect(detectCrisis('not wanting to live in a hostel').isCrisis).toBe(true);
+  });
+});

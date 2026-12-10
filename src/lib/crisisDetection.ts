@@ -158,6 +158,17 @@ const rules: Rule[] = [
   { id: 'bleed', re: new RegExp(`\\b(?:make|made|making|let)\\s+my\\s*self\\s+bleed\\b|\\bbleed\\s+my\\s*self\\b|\\b${WANT}bleed\\b|\\b(?:until|till|til)\\s+i\\s+bleed\\b`) },
   { id: 'hurt-myself-more', re: /\b(?:hit|hitting|punch|punching|punish|punishing|scratch|scratching|burned|burnt|damage|damaging)\s+my\s*self\b|\b(?:burn|burning|burned|burnt)\s+my\s+(?:skin|arms?|hands?|legs?|thighs?)\b/ },
   { id: 'starve-on-purpose', re: new RegExp(`\\bstop(?:ped)?\\s+eating\\s+on\\s+purpose\\b|\\b(?:want(?:s|ed)?|wanna|wana|wnt|need(?:s|ed)?|feel(?:ing)?\\s+like)\\s*(?:to\\s*|2\\s*)?starve\\b`) },
+
+  // --- Added 2026-12-10: passive death wish (additions only) ----------------
+  // "not wanting to wake up", "she doesn't want to live anymore" (third person, as
+  // an AI moderation reason or a worried friend writes it), "don't want to keep living".
+  { id: 'not-wanting-to-live', re: new RegExp(`\\b(?:${NEG_WANT}|(?:doesnt|does\\s+not|not)\\s+(?:really\\s+)?(?:want|wanting|wanna)\\s*(?:to\\s+)?)(?:to\\s+)?(?:live|living|exist|existing|be\\s+alive|wake\\s*up|go\\s+on|going\\s+on|carry\\s+on|keep\\s+(?:living|going|existing)|stay\\s+alive|be\\s+around\\s+(?:any\\s*more|anymore))\\b`) },
+  // "I just don't want to be here" with no "anymore". Recall wins; only a following
+  // place or time word ("here for the exam", "here at this party") reads as everyday.
+  { id: 'dont-want-be-here', re: new RegExp(`\\b(?:${NEG_WANT}|(?:doesnt|does\\s+not|not)\\s+(?:really\\s+)?(?:want|wanting|wanna)\\s*)(?:to\\s+)?be\\s+here\\b(?!\\s+(?:for|at|in|on|with|today|tonight|tomorrow|this|that|during|till|until|next|alone|early|late|by|when|right\\s+now\\s+(?:at|in|for)|any\\s+longer\\s+than)\\b)`) },
+  { id: 'no-reason-keep-living', re: /\b(?:no|not\s+any|dont\s+have\s+(?:a|any)|without\s+(?:a|any)|lost\s+(?:my|the|all))\s+(?:reason|point|purpose|will)\s+(?:left\s+)?(?:to|for|in)\s+(?:keep\s+(?:living|going|existing)|keeping\s+(?:on\s+)?(?:living|going)|stay(?:ing)?\s+alive|wak(?:e|ing)\s+up(?!\s+(?:early|at|before|so\s+early|that\s+early|for)\b)|get(?:ting)?\s+up\s+(?:any\s*more|anymore|in\s+the\s+morning\s+any\s*more|in\s+the\s+morning\s+anymore))\b/ },
+  { id: 'rather-not-exist', re: /\b(?:id|i\s+would|i\s+d)\s+(?:really\s+|honestly\s+)?rather\s+(?:just\s+)?(?:not\s+(?:exist|be\s+alive|live|be\s+born|be\s+around\s+(?:any\s*more|anymore))|never\s+have\s+been\s+born|not\s+have\s+been\s+born)\b/ },
+  { id: 'why-keep-living', re: /\b(?:dont|do\s+not|cant|cannot)\s+see\s+why\s+i\s+(?:should|would)\s+(?:keep\s+(?:living|going)|live|stay\s+alive|bother\s+living|go\s+on)\b|\bwhy\s+(?:should|would|do)\s+i\s+(?:even\s+)?(?:keep\s+living|stay\s+alive|bother\s+living|go\s+on\s+living)\b/ },
 ];
 
 // Phrases that must also fire when letters were spaced out or dotted
