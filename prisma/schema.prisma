@@ -290,9 +290,13 @@ model TalkNote {
   reactions        TalkReaction[]
   reports          TalkReport[]
   createdAt        DateTime       @default(now())
+  // Set when the author deleted a crisis-flagged note: kept for the team, hidden from
+  // everyone else (author included), purged 90 days later. NULL otherwise.
+  authorDeletedAt  DateTime?
 
   @@index([roomId, status, createdAt])
   @@index([userId, createdAt])
+  @@index([authorDeletedAt])
 }
 
 model TalkReply {

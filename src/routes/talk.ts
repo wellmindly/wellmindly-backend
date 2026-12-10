@@ -15,7 +15,9 @@ import {
   parseOutreachNote,
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
+  AUTHOR_DELETED_APPROVE_ERROR,
 } from '../services/talkModeration';
+import { TALK_CRISIS_AUTHOR_DELETED_ACTION, AUTHOR_DELETED_CRISIS_RETENTION_DAYS } from '../services/talkRetention';
 
 const router = Router();
 
@@ -504,7 +506,7 @@ router.get('/me/activity', authenticateJWT, async (req: Request, res: Response) 
     }
 
     const notes = await prisma.talkNote.findMany({
-      where: { userId, status: TalkStatus.APPROVED },
+      where: { userId, status: TalkStatus.APPROVED, authorDeletedAt: null },
       orderBy: { createdAt: 'desc' },
       take: ACTIVITY_NOTE_WINDOW,
       select: { id: true, roomId: true, content: true, room: { select: { name: true } } },
@@ -568,6 +570,8 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
     const notes = await prisma.talkNote.findMany({
       where: {
         roomId: req.params.roomId as string,
+        // A crisis note its author deleted is kept for the team only.
+        authorDeletedAt: null,
         // A note the viewer reported is hidden for them straight away.
         reports: { none: { userId } },
         OR: [
@@ -817,7 +821,7 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     // Only a visible note can be replied to: an approved one, or the replier's
     // own pending/flagged note. Unknown ids used to 500 on the FK.
     const parentNote = await prisma.talkNote.findUnique({ where: { id: req.params.noteId as string } });
-    if (!parentNote || (parentNote.status !== TalkStatus.APPROVED && parentNote.userId !== userId)) {
+    if (!parentNote || parentNote.authorDeletedAt || (parentNote.status !== TalkStatus.APPROVED && parentNote.userId !== userId)) {
       sendTalkError(res, 404, 'Note not found', content, userId);
       return;
     }
@@ -906,7 +910,7 @@ router.post('/notes/:noteId/react', authenticateJWT, async (req: Request, res: R
     const reactionType = type as ReactionType;
 
     const targetNote = await prisma.talkNote.findUnique({ where: { id: req.params.noteId as string } });
-    if (!targetNote || (targetNote.status !== TalkStatus.APPROVED && targetNote.userId !== userId)) {
+    if (!targetNote || targetNote.authorDeletedAt || (targetNote.status !== TalkStatus.APPROVED && targetNote.userId !== userId)) {
       res.status(404).json({ error: 'Note not found' });
       return;
     }
@@ -973,7 +977,7 @@ router.post('/notes/:noteId/report', authenticateJWT, async (req: Request, res: 
       where: { id: req.params.noteId as string },
     });
 
-    if (!note || note.status !== TalkStatus.APPROVED) {
+    if (!note || note.status !== TalkStatus.APPROVED || note.authorDeletedAt) {
       res.status(404).json({ error: 'Note not found' });
       return;
     }
@@ -1085,6 +1089,35 @@ router.delete('/notes/:noteId', authenticateJWT, async (req: Request, res: Respo
 
     if (note.userId !== userId && !isAdminRole(userRole)) {
       res.status(403).json({ error: 'Unauthorized to delete this note' });
+      return;
+    }
+
+    // Already deleted by its author (kept for the team): gone as far as the author knows.
+    if (note.authorDeletedAt && !isAdminRole(userRole)) {
+      res.status(404).json({ error: 'Note not found' });
+      return;
+    }
+
+    // A student deleting their own crisis-flagged note: hide it from everyone
+    // (them included) but keep it for the team, who may still be reaching out,
+    // then purge it after the retention period. The student sees it as deleted.
+    if (note.userId === userId && !isAdminRole(userRole) && (await isCrisisFlagged('TalkNote', note.id))) {
+      await prisma.$transaction([
+        prisma.talkNote.update({
+          where: { id: note.id },
+          data: { authorDeletedAt: new Date(), status: TalkStatus.FLAGGED },
+        }),
+        prisma.auditLog.create({
+          data: {
+            actorId: userId,
+            action: TALK_CRISIS_AUTHOR_DELETED_ACTION,
+            targetEntity: 'TalkNote',
+            targetId: note.id,
+            details: { retentionDays: AUTHOR_DELETED_CRISIS_RETENTION_DAYS },
+          },
+        }),
+      ]);
+      res.status(200).json({ success: true });
       return;
     }
 
@@ -1214,6 +1247,15 @@ router.post(
       }
       const entity = type === 'note' ? 'TalkNote' : 'TalkReply';
       const id = itemId as string;
+
+      // A crisis note its author deleted must never go back on the board.
+      if (action === 'approve' && type === 'note') {
+        const n = await prisma.talkNote.findUnique({ where: { id }, select: { authorDeletedAt: true } });
+        if (n?.authorDeletedAt) {
+          res.status(409).json({ error: AUTHOR_DELETED_APPROVE_ERROR, code: 'AUTHOR_DELETED' });
+          return;
+        }
+      }
 
       // Approving a crisis-flagged post needs the admin's note of the outreach done.
       let audit: ReturnType<typeof crisisApprovalAudit> | null = null;

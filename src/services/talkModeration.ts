@@ -15,6 +15,9 @@ export const OUTREACH_NOTE_MAX_CHARS = 1000;
 export const OUTREACH_NOTE_REQUIRED_ERROR =
   `This post was flagged for crisis language. Before approving it, add a short note of the outreach done (${OUTREACH_NOTE_MIN_CHARS}-${OUTREACH_NOTE_MAX_CHARS} characters).`;
 
+export const AUTHOR_DELETED_APPROVE_ERROR =
+  'The student deleted this note. It is kept for the team only and cannot be approved.';
+
 export type TalkEntity = 'TalkNote' | 'TalkReply';
 
 /** The admin's outreach note, trimmed, or null when missing, too short or too long. */
