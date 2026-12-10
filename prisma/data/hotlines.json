@@ -488,6 +488,14 @@
     "country": "Denmark"
   },
   {
+    "name": "Línea de Apoyo Emocional (MSP)",
+    "description": "Free emotional support and crisis line run by Ecuador's Ministerio de Salud Pública (MSP). Call 171 and choose option 6. In Spanish.",
+    "phone": "171",
+    "website": "",
+    "category": "Crisis & Suicide Support",
+    "country": "Ecuador"
+  },
+  {
     "name": "BeFrienders in Cairo, Egypt",
     "description": "https://befrienderscairo.com/, BeFrienders in Cairo, Egypt, along with their two hotlines: 762 1602, 762 1603 and 762 2381.",
     "phone": "7621602",
