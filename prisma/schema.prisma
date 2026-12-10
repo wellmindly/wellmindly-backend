@@ -526,3 +526,50 @@ model BypassEmail {
 
 
 
+
+// Admin console state shared by all admins (was per-browser localStorage).
+// kind: UNIVERSITY (partnership stage) | GENERAL (inquiry status). No FK to User on purpose.
+model AdminContactStatus {
+  id            String   @id @default(uuid())
+  kind          String
+  contactId     String
+  status        String
+  updatedById   String?
+  updatedByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now())
+
+  @@unique([kind, contactId])
+}
+
+model AdminContactNote {
+  id           String   @id @default(uuid())
+  kind         String
+  contactId    String
+  text         String
+  authorId     String?
+  authorName   String?
+  importedById String?
+  importKey    String?  @unique
+  createdAt    DateTime @default(now())
+
+  @@index([kind, contactId, createdAt])
+}
+
+// Append-only (a database trigger rejects UPDATE and DELETE). Never holds post text.
+model AdminModerationLog {
+  id           String   @id @default(uuid())
+  itemType     String
+  itemId       String?
+  action       String
+  note         String?
+  actorId      String?
+  actorName    String?
+  source       String   @default("SERVER")
+  importedById String?
+  importKey    String?  @unique
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([itemId])
+}

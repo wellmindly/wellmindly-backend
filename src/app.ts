@@ -92,6 +92,8 @@ app.use(['/api/chat', '/api/talk'], express.json({ limit: '256kb' }));
 // The quiz submit is a few hundred bytes of answers; a tight limit stops a 15 MB
 // body being stored and fed to the AI. Declared first, so the general parser below skips it.
 app.use('/api/quizzes/submit', express.json({ limit: SUBMIT_BODY_LIMIT }));
+// The one-time admin localStorage import is a few hundred kB at most.
+app.use('/api/admin/shared/import', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 

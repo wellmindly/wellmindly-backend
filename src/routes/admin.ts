@@ -37,8 +37,13 @@ import {
   deleteBypassEmail,
   isStudentEligible,
 } from '../services/accessControl';
+import adminSharedRouter from './adminShared';
+import { appendModerationLog } from '../services/adminSharedState';
 
 const router = Router();
+
+// Shared admin console state (contact status, partnership notes, moderation log).
+router.use('/shared', adminSharedRouter);
 
 /**
  * POST /api/admin/upload
@@ -785,6 +790,14 @@ router.post(
         },
       });
 
+      await appendModerationLog({
+        itemType: entity === 'TalkNote' ? 'NOTE' : 'REPLY',
+        itemId: id,
+        action: kind === 'crisis' ? 'ESCALATE_CRISIS' : 'ESCALATE_COUNSELOR',
+        actorId: req.user!.sub,
+        note: note || null,
+      });
+
       const emailed = await sendEscalationEmail({ postId: id, kind, note });
 
       res.status(201).json({ success: true, escalation: { id: audit.id, kind, createdAt: audit.createdAt }, emailed });
@@ -914,6 +927,14 @@ router.post(
         res.status(400).json({ error: 'Invalid content type' });
         return;
       }
+
+      await appendModerationLog({
+        itemType: type === 'note' ? 'NOTE' : 'REPLY',
+        itemId: id,
+        action,
+        actorId: req.user!.sub,
+        note: crisisAudit ? parseOutreachNote(outreachNote) : null,
+      });
 
       res.status(200).json({ success: true });
     } catch (error) {
