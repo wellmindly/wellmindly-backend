@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 
 // Mocked Prisma client: no database is touched.
@@ -17,21 +17,31 @@ const token = signToken({ sub: 'u-1', email: 'u@example.test', role: 'UNIVERSITY
 const get = () => request(app).get('/api/university/metrics').set('Authorization', `Bearer ${token}`);
 
 const RESULTS = { mood: 'mood', other: 'other' };
-type R = { student: number; score: number; day?: string; quizId?: string; label?: string };
+type R = { student: number; score: number; day?: string; at?: string; quizId?: string; label?: string };
 
-function mockData(students: number, rows: R[]) {
+/** Applies the `{ lt }` date filter the route puts in its query, so the mock behaves like the database. */
+const before = (where: any, field: string, value: Date) => !where?.[field]?.lt || value < where[field].lt;
+
+function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}) {
   db.university.findUnique.mockResolvedValue({ id: 'uni-1', name: 'Test U', domain: 'u.test', verified: true });
-  db.user.findMany.mockResolvedValue(Array.from({ length: students }, (_, i) => ({ id: `s${i}` })));
-  db.quizResult.findMany.mockResolvedValue(
-    rows.map((r, i) => ({
-      id: `r${i}`,
-      userId: `s${r.student}`,
-      quizId: r.quizId ?? RESULTS.mood,
-      overallScore: r.score,
-      completedAt: new Date(`${r.day ?? '2026-11-02'}T10:00:00Z`),
-      classification: JSON.stringify({ classification: r.label ?? 'whatever', answers: { secret: i } }),
-      quiz: { id: r.quizId ?? RESULTS.mood, title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
-    }))
+  const users = Array.from({ length: students }, (_, i) => ({
+    id: `s${i}`,
+    createdAt: new Date(newStudentsAt[i] ?? '2026-10-01T00:00:00Z'),
+  }));
+  db.user.findMany.mockImplementation(async ({ where }: any) =>
+    users.filter((u) => before(where, 'createdAt', u.createdAt)).map((u) => ({ id: u.id }))
+  );
+  const all = rows.map((r, i) => ({
+    id: `r${i}`,
+    userId: `s${r.student}`,
+    quizId: r.quizId ?? RESULTS.mood,
+    overallScore: r.score,
+    completedAt: new Date(r.at ?? `${r.day ?? '2026-11-02'}T10:00:00Z`),
+    classification: JSON.stringify({ classification: r.label ?? 'whatever', answers: { secret: i } }),
+    quiz: { id: r.quizId ?? RESULTS.mood, title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
+  }));
+  db.quizResult.findMany.mockImplementation(async ({ where }: any) =>
+    all.filter((r) => before(where, 'completedAt', r.completedAt))
   );
 }
 const many = (n: number, f: (i: number) => Omit<R, 'student'>): R[] => Array.from({ length: n }, (_, i) => ({ student: i, ...f(i) }));
@@ -123,8 +133,9 @@ describe('university minimum cohort of 10', () => {
     const rows = [...many(10, () => ({ score: 20, day: '2026-11-03' })), { student: 10, score: 20, day: '2026-11-12' }];
     mockData(40, rows);
     const t = (await get()).body.submissionTrend;
-    // The lone later submission is folded into the previous bucket, not shown on its own.
-    expect(t).toEqual([{ date: '2026-11-02', count: 11 }]);
+    // The lone later submission is folded into the previous bucket, not shown on its own
+    // (11 submissions, shown rounded to the nearest 5).
+    expect(t).toEqual([{ date: '2026-11-02', count: 10 }]);
   });
 
   it('merges thin weeks forward until a bucket reaches 10 students', async () => {
@@ -148,16 +159,16 @@ describe('university minimum cohort of 10', () => {
     mockData(12, many(11, () => ({ score: 20 })));
     const res = await get();
     expect(res.body.suppressed).toBe(false);
-    expect(res.body.totalStudents).toBe(12);
+    expect(res.body.totalStudents).toBe(10); // 12, rounded
     expect(res.body.participatingStudents).toBeNull();
     expect(res.body.participationRate).toBeNull();
-    expect(res.body.totalSubmissions).toBe(11);
+    expect(res.body.totalSubmissions).toBe(10); // 11, rounded
     expect(res.body.classificationDistribution.length).toBeGreaterThan(0);
   });
 
   it('hides participation figures with 11 of 21 (10 non-participants shown is fine)', async () => {
     mockData(21, many(11, () => ({ score: 20 })));
-    expect((await get()).body.participatingStudents).toBe(11);
+    expect((await get()).body.participatingStudents).toBe(10); // 11, rounded
   });
 
   it('shows participation when everyone participated', async () => {
@@ -173,5 +184,88 @@ describe('university minimum cohort of 10', () => {
     expect(res.body.suppressed).toBe(true);
     expect(res.body.totalStudents).toBeNull();
     expect(res.body.participatingStudents).toBeNull();
+  });
+});
+
+describe('university figures: rounded and updated daily', () => {
+  const NOW = new Date('2026-12-10T15:30:00Z');
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('returns asOf = start of the current UTC day and says it updates daily', async () => {
+    mockData(30, many(10, () => ({ score: 20 })));
+    const res = await get();
+    expect(res.body.asOf).toBe('2026-12-10T00:00:00.000Z');
+    expect(res.body.updateFrequency).toBe('daily');
+  });
+
+  it('only queries data from before today', async () => {
+    mockData(30, many(10, () => ({ score: 20 })));
+    await get();
+    const cutoff = new Date('2026-12-10T00:00:00Z');
+    expect(db.user.findMany.mock.calls[0][0].where.createdAt).toEqual({ lt: cutoff });
+    expect(db.quizResult.findMany.mock.calls[0][0].where.completedAt).toEqual({ lt: cutoff });
+  });
+
+  it("a single new submission today does not change today's numbers", async () => {
+    // 10 students took the check-in last month with score 20.
+    const base = many(10, () => ({ score: 20, day: '2026-11-03' }));
+    mockData(30, base);
+    const before = (await get()).body;
+
+    // One more student submits this morning with an extreme score.
+    mockData(30, [...base, { student: 10, score: 35, at: '2026-12-10T09:00:00Z' }]);
+    const after = (await get()).body;
+    expect(after).toEqual(before);
+    expect(after.participatingStudents).toBe(10);
+    expect(after.clusterAverage).toBe(20);
+
+    // Tomorrow it is included.
+    vi.setSystemTime(new Date('2026-12-11T08:00:00Z'));
+    const tomorrow = (await get()).body;
+    expect(tomorrow.asOf).toBe('2026-12-11T00:00:00.000Z');
+    expect(tomorrow.totalSubmissions).toBe(10); // 11, rounded
+    expect(tomorrow.clusterAverage).toBe(20); // 21.4, rounded
+  });
+
+  it('a student who signed up today is not counted until tomorrow', async () => {
+    mockData(21, many(11, () => ({ score: 20 })), { 20: '2026-12-10T08:00:00Z' });
+    const res = await get();
+    // 20 enrolled as of midnight, 11 participating: 9 non-participants, so participation is hidden.
+    expect(res.body.totalStudents).toBe(20);
+    expect(res.body.participatingStudents).toBeNull();
+  });
+
+  it('rounds counts, averages and percentages to the nearest 5', async () => {
+    // 23 students; 13 score 22 ("demanding"), 10 score 2 ("steady"). 47 enrolled.
+    mockData(47, many(23, (i) => ({ score: i < 13 ? 22 : 2 })));
+    const b = (await get()).body;
+    expect(b.totalStudents).toBe(45); // 47
+    expect(b.participatingStudents).toBe(25); // 23
+    expect(b.participationRate).toBe(50); // 48.9%
+    expect(b.totalSubmissions).toBe(25); // 23
+    expect(b.clusterAverage).toBe(15); // (13*22 + 10*2) / 23 = 13.3
+    for (const row of b.classificationDistribution) {
+      expect(row.count % 5).toBe(0);
+      expect(row.percentage % 5).toBe(0);
+    }
+    expect(b.classificationDistribution.map((r: any) => r.count).sort()).toEqual([10, 15]); // 10 and 13
+    expect(b.quizMetrics[0].totalSubmissions).toBe(25);
+    expect(b.quizMetrics[0].averageScore).toBe(15);
+    for (const t of b.submissionTrend) expect(t.count % 5).toBe(0);
+  });
+
+  it('still suppresses below 10 students and keeps the minimum at 10', async () => {
+    mockData(30, many(9, () => ({ score: 20 })));
+    const b = (await get()).body;
+    expect(b.minCohortSize).toBe(10);
+    expect(b.suppressed).toBe(true);
+    expect(b.totalSubmissions).toBeNull();
+    expect(b.participatingStudents).toBeNull();
+    expect(b.classificationDistribution).toEqual([]);
   });
 });

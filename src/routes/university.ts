@@ -12,6 +12,24 @@ const MIN_COHORT_SIZE = 10;
 
 const OTHER_LABEL = 'Other (grouped to protect privacy)';
 
+// Anti-differencing. Shown counts, averages and percentages are rounded to the
+// nearest ROUND_TO, and figures are computed only from data that existed before
+// the start of the current UTC day, so they change at most once a day. Without
+// this, a university admin could refresh before and after one student's
+// submission and read that student's score off the change in the average.
+const ROUND_TO = 5;
+const roundTo5 = (n: number): number => Math.round(n / ROUND_TO) * ROUND_TO;
+/** A shown head count: rounded, and withheld (null) if the rounded value is under the minimum. */
+const shownCount = (n: number): number | null => {
+  const r = roundTo5(n);
+  return r < MIN_COHORT_SIZE ? null : r;
+};
+
+/** Start of the current UTC day: the cut-off for "updated daily" figures. */
+function startOfUtcDay(now: Date = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
 /**
  * Splits cells (each a set of distinct student ids) into shown and hidden so that:
  *  - every shown cell has at least MIN_COHORT_SIZE distinct students, and
@@ -79,11 +97,17 @@ router.get(
         return;
       }
 
+      // Figures are as of the start of today (UTC): today's sign-ups and
+      // submissions appear tomorrow, so the numbers do not move during the day.
+      const cutoff = startOfUtcDay();
+      const asOf = cutoff.toISOString();
+
       // Fetch all student users affiliated with this university (identity parameters)
       const affiliatedStudentIds = await prisma.user.findMany({
         where: {
           universityId,
           role: 'STUDENT',
+          createdAt: { lt: cutoff },
         },
         select: { id: true },
       });
@@ -100,6 +124,8 @@ router.get(
           },
           suppressed: true,
           minCohortSize: MIN_COHORT_SIZE,
+          asOf,
+          updateFrequency: 'daily',
           totalStudents: 0,
           participatingStudents: 0,
           participationRate: 0,
@@ -113,8 +139,8 @@ router.get(
       }
 
       // Restrict row reads to only students affiliated with this university
-      const results = await prisma.quizResult.findMany({
-        where: { userId: { in: studentIds } },
+      const fetched = await prisma.quizResult.findMany({
+        where: { userId: { in: studentIds }, completedAt: { lt: cutoff } },
         include: {
           quiz: {
             select: {
@@ -127,12 +153,14 @@ router.get(
         },
         orderBy: { completedAt: 'asc' },
       });
+      // Belt and braces: nothing from today, whatever the query returned.
+      const results = fetched.filter((r) => r.completedAt < cutoff);
 
       const totalSubmissions = results.length;
 
       // Compile cluster scoring averages (anonymous: no student identity exposed)
       const clusterAverage = totalSubmissions > 0
-        ? Math.round(results.reduce((sum, r) => sum + r.overallScore, 0) / totalSubmissions)
+        ? roundTo5(results.reduce((sum, r) => sum + r.overallScore, 0) / totalSubmissions)
         : 0;
 
       // Distinct participants. Everything below is gated on this reaching the minimum.
@@ -160,8 +188,9 @@ router.get(
       // A lone "Other" cell says nothing, so it is dropped.
       const classificationDistribution = distributionRows.length > 1 || bands.hidden.length === 0
         ? distributionRows.map((row) => ({
-            ...row,
-            percentage: totalSubmissions > 0 ? Math.round((row.count / totalSubmissions) * 100) : 0,
+            label: row.label,
+            count: roundTo5(row.count),
+            percentage: totalSubmissions > 0 ? roundTo5((row.count / totalSubmissions) * 100) : 0,
           }))
         : [];
 
@@ -192,8 +221,8 @@ router.get(
         title: data.title,
         category: data.category,
         maxScore: data.maxScore,
-        totalSubmissions: data.scores.length,
-        averageScore: Math.round(data.scores.reduce((s, v) => s + v, 0) / data.scores.length),
+        totalSubmissions: roundTo5(data.scores.length),
+        averageScore: roundTo5(data.scores.reduce((s, v) => s + v, 0) / data.scores.length),
         minScore: null,
         maxObservedScore: null,
       }));
@@ -225,10 +254,11 @@ router.get(
       if (open && submissionTrend.length > 0) {
         submissionTrend[submissionTrend.length - 1].count += open.count;
       }
+      for (const b of submissionTrend) b.count = roundTo5(b.count);
 
       // Participation rate: share of affiliated students with at least one submission.
       const participationRate = totalStudents > 0
-        ? Math.round((participatingStudentIds.size / totalStudents) * 100)
+        ? roundTo5((participatingStudentIds.size / totalStudents) * 100)
         : 0;
 
       const nonParticipants = totalStudents - participatingStudentIds.size;
@@ -242,15 +272,18 @@ router.get(
         },
         suppressed,
         minCohortSize: MIN_COHORT_SIZE,
+        // Figures cover data before this instant (start of the current UTC day).
+        asOf,
+        updateFrequency: 'daily',
         // Enrolled count: itself a small cell when under the minimum, so withheld then.
-        totalStudents: totalStudents < MIN_COHORT_SIZE ? null : totalStudents,
+        totalStudents: totalStudents < MIN_COHORT_SIZE ? null : shownCount(totalStudents),
         // Below the minimum these would themselves describe a handful of students
         // ("3 participants", "100% of 2"), so they are null, not just the breakdowns.
         // They are also null when the non-participants are 1..9: total minus
         // participating would then reveal a group under the minimum.
-        participatingStudents: hideParticipation ? null : participatingStudentIds.size,
+        participatingStudents: hideParticipation ? null : shownCount(participatingStudentIds.size),
         participationRate: hideParticipation ? null : participationRate,
-        totalSubmissions: suppressed ? null : totalSubmissions,
+        totalSubmissions: suppressed ? null : shownCount(totalSubmissions),
         clusterAverage: suppressed ? 0 : clusterAverage,
         classificationDistribution: suppressed ? [] : classificationDistribution,
         quizMetrics: suppressed ? [] : quizMetrics,
