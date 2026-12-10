@@ -977,7 +977,6 @@ router.post('/delete-account/confirm', async (req: Request, res: Response) => {
       try {
         await sendEmail({
           to: emailLower,
-          bcc: 'wellmindly@gmail.com',
           subject: 'Your WellMindly Account & Data Have Been Deleted',
           html: getAccountDeletedTemplate(user.firstName),
         });
@@ -1032,7 +1031,6 @@ router.delete('/account', authenticateJWT, async (req: Request, res: Response) =
     try {
       await sendEmail({
         to: user.email,
-        bcc: 'wellmindly@gmail.com',
         subject: 'Your WellMindly Account & Data Have Been Deleted',
         html: getAccountDeletedTemplate(user.firstName),
       });
