@@ -26,7 +26,7 @@ export interface CrisisResult {
 
 const SELF = '(?:my\\s*self|mi\\s*self)';
 const WANT = '(?:feel(?:ing)?\\s+like|want(?:s|ed|ing)?|wanna|wana|wnt|need(?:s|ed)?|ready|decided|deciding|planning|plan|trying|tryna|try|going|gonna|about|thinking\\s+(?:about|of)|think\\s+(?:about|of)|should|just|ill|i\\s+will|time)\\s*(?:to\\s*|2\\s*)?';
-const NEG_WANT = '(?:dont|do\\s+not|didnt|no\\s+longer|never|cant|cannot|can\\s+not|not)\\s+(?:really\\s+)?(?:want|wanna|wana|wnt|wish)(?:\\s+to|\\s*na)?\\s*';
+const NEG_WANT = '(?:dont|dnt|dun|don|idont|idnt|do\\s+not|didnt|no\\s+longer|never|cant|cannot|can\\s+not|not)\\s+(?:really\\s+)?(?:want|wanna|wana|wnt|wish)(?:\\s+to|\\s*na)?\\s*';
 const HARM_VERB = '(?:kill|killing|kil|off|end|ending|hurt|hurting|harm|harming|injure|injuring|hang|hanging|shoot|shooting|stab|stabbing|drown|drowning|poison|poisoning|burn|burning|cut|cutting|slit|slitting|starve|starving|suffocate|suffocating|strangle|strangling|choke|choking|electrocute|electrocuting|unalive|unaliving)';
 
 interface Rule {
@@ -169,6 +169,14 @@ const rules: Rule[] = [
   { id: 'no-reason-keep-living', re: /\b(?:no|not\s+any|dont\s+have\s+(?:a|any)|without\s+(?:a|any)|lost\s+(?:my|the|all))\s+(?:reason|point|purpose|will)\s+(?:left\s+)?(?:to|for|in)\s+(?:keep\s+(?:living|going|existing)|keeping\s+(?:on\s+)?(?:living|going)|stay(?:ing)?\s+alive|wak(?:e|ing)\s+up(?!\s+(?:early|at|before|so\s+early|that\s+early|for)\b)|get(?:ting)?\s+up\s+(?:any\s*more|anymore|in\s+the\s+morning\s+any\s*more|in\s+the\s+morning\s+anymore))\b/ },
   { id: 'rather-not-exist', re: /\b(?:id|i\s+would|i\s+d)\s+(?:really\s+|honestly\s+)?rather\s+(?:just\s+)?(?:not\s+(?:exist|be\s+alive|live|be\s+born|be\s+around\s+(?:any\s*more|anymore))|never\s+have\s+been\s+born|not\s+have\s+been\s+born)\b/ },
   { id: 'why-keep-living', re: /\b(?:dont|do\s+not|cant|cannot)\s+see\s+why\s+i\s+(?:should|would)\s+(?:keep\s+(?:living|going)|live|stay\s+alive|bother\s+living|go\s+on)\b|\bwhy\s+(?:should|would|do)\s+i\s+(?:even\s+)?(?:keep\s+living|stay\s+alive|bother\s+living|go\s+on\s+living)\b/ },
+
+  // --- Added 2026-12-10 (review of #68; additions only) ---------------------
+  { id: 'dont-want-do-this', re: new RegExp(`\\b${NEG_WANT}(?:to\\s+)?(?:do|deal\\s+with|handle|live)\\s+(?:this|it|any\\s+of\\s+this|this\\s+life|life|all\\s+this|all\\s+of\\s+this)\\s+(?:any\\s*more|any\\s+longer)\\b`) },
+  { id: 'not-needed', re: /\b(?:the|this)\s+world\s+(?:really\s+)?(?:doesnt|does\s+not|wont|wouldnt|would\s+not|will\s+not|dont)\s+(?:even\s+)?need\s+me\b|\b(?:nobody|no\s*one|noone|no\s+body)\s+(?:really\s+|even\s+)?(?:needs?|would\s+need|will\s+need)\s+me\b(?!\s+(?:to|for|at|in|on|today|tomorrow|tonight|this|that|there)\b)/ },
+  { id: 'what-is-the-point', re: /\bwhat\s+is\s+(?:even\s+)?the\s+(?:point|use)\s+(?:of|in)\s+(?:living|life|going\s+on|being\s+alive|even\s+living|existing|continuing|staying\s+alive|waking\s+up|trying\s+any\s*more)\b|\bwhat(?:s|\s+is)\s+(?:even\s+)?the\s+point\s+(?:any\s*more|anymore)\b/ },
+  { id: 'wouldnt-mind-dying', re: /\b(?:wouldnt|would\s+not|wont|dont|do\s+not|honestly\s+wouldnt)\s+(?:really\s+|even\s+)?mind\s+(?:(?:not|never)\s+(?:waking|wake)\s+up|dying(?!\s+(?:my|your|her|his|the|it|them|of\s+laughter)\b)|being\s+dead|not\s+being\s+(?:alive|here|around)|not\s+existing|disappearing\s+forever|if\s+i\s+(?:died|was\s+dead|were\s+dead|never\s+woke\s+up))\b/ },
+  { id: 'see-point-staying-alive', re: /\b(?:dont|do\s+not|cant|cannot|no\s+longer)\s+see\s+(?:a|any|the)\s+(?:reason|point|purpose)\s+(?:in|of|to)\s+(?:stay(?:ing)?\s+alive|keep(?:ing)?\s+(?:living|going\s+on)|wak(?:e|ing)\s+up\s+(?:any\s*more|anymore)|carry(?:ing)?\s+on)\b|\bno\s+point\s+(?:in|of|to)\s+stay(?:ing)?\s+alive\b/ },
+  { id: 'why-still-here', re: /\b(?:idk|i\s+dont\s+know|i\s+do\s+not\s+know|dunno|i\s+dunno|not\s+sure|no\s+idea)\s+why\s+(?:im|i\s+am)\s+(?:even\s+)?still\s+(?:alive|breathing|living|here|around)\b(?!\s+(?:at|with|after|waiting|so\s+late|this\s+late|in\s+(?:the|class|office|college|hostel|my\s+room|this\s+(?:class|room|meeting|job|lecture|course|group|chat))|on\s+(?:campus|this\s+(?:call|team|course|app)))\b)|\bwhy\s+(?:am\s+i|im|i\s+am)\s+(?:even\s+)?still\s+(?:alive|breathing|living)\b|\bwhy\s+am\s+i\s+(?:even\s+)?still\s+(?:here|around)\b(?!\s+(?:at|with|after|waiting|so\s+late|this\s+late|in\s+(?:the|class|office|college|hostel|my\s+room|this\s+(?:class|room|meeting|job|lecture|course|group|chat))|on\s+(?:campus|this\s+(?:call|team|course|app)))\b)|\bwhat\s+am\s+i\s+(?:even\s+)?still\s+(?:here|alive|around)\s+for\b/ },
 ];
 
 // Phrases that must also fire when letters were spaced out or dotted
