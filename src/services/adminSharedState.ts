@@ -30,7 +30,6 @@ export const MODERATION_ITEM_TYPES = ['NOTE', 'REPLY'] as const;
 export type ModerationItemType = (typeof MODERATION_ITEM_TYPES)[number];
 
 export const NOTE_MAX = 2000;
-export const MODERATION_NOTE_MAX = 1000;
 export const CONTACT_ID_MAX = 64;
 export const IMPORT_LIMITS = { statuses: 5000, notes: 5000, moderation: 500 } as const;
 
@@ -90,14 +89,14 @@ export const toNoteDto = (r: {
 });
 
 export const toModerationDto = (r: {
-  id: string; itemType: string; itemId: string | null; action: string; note: string | null; actorId: string | null;
+  id: string; itemType: string; itemId: string | null; action: string; hasNote: boolean; actorId: string | null;
   actorName: string | null; source: string; createdAt: Date;
 }) => ({
   id: r.id,
   itemType: r.itemType,
   itemId: r.itemId,
   action: r.action,
-  note: r.note,
+  hasNote: r.hasNote,
   actor: r.actorId ? { id: r.actorId, name: r.actorName } : null,
   source: r.source,
   createdAt: r.createdAt,
@@ -105,7 +104,9 @@ export const toModerationDto = (r: {
 
 /**
  * Appends one moderation log row for an action the server just carried out.
- * Never stores post text. Never throws: a failed log write must not undo or
+ * Never stores post text or the admin's note (rows cannot be deleted): only
+ * whether there was one. The note itself is in AuditLog, where it can be
+ * erased. Never throws: a failed log write must not undo or
  * fail the moderation action itself.
  */
 export async function appendModerationLog(entry: {
@@ -113,7 +114,7 @@ export async function appendModerationLog(entry: {
   itemId: string;
   action: ModerationAction;
   actorId: string;
-  note?: string | null;
+  hasNote?: boolean;
 }): Promise<void> {
   try {
     const actor = await resolveActor(entry.actorId);
@@ -122,7 +123,7 @@ export async function appendModerationLog(entry: {
         itemType: entry.itemType,
         itemId: entry.itemId,
         action: entry.action,
-        note: entry.note ? entry.note.slice(0, MODERATION_NOTE_MAX) : null,
+        hasNote: Boolean(entry.hasNote),
         actorId: actor.id,
         actorName: actor.name,
         source: 'SERVER',
@@ -142,8 +143,8 @@ const legacyNoteSchema = z.object({
   text: z.string().trim().min(1).max(NOTE_MAX),
   timestamp: z.string().datetime({ offset: true }),
 });
-// contentExcerpt and note from the browser log are deliberately not read:
-// the excerpt is post text, and the note was fixed boilerplate.
+// Only the action, item type, id and time are read from the browser log:
+// contentExcerpt is post text and note is free text, and log rows can never be deleted.
 const legacyModerationSchema = z.object({
   id: z.string().min(1).max(100),
   itemType: z.string().max(20),

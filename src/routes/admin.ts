@@ -795,7 +795,7 @@ router.post(
         itemId: id,
         action: kind === 'crisis' ? 'ESCALATE_CRISIS' : 'ESCALATE_COUNSELOR',
         actorId: req.user!.sub,
-        note: note || null,
+        hasNote: Boolean(note),
       });
 
       const emailed = await sendEscalationEmail({ postId: id, kind, note });
@@ -933,7 +933,7 @@ router.post(
         itemId: id,
         action,
         actorId: req.user!.sub,
-        note: crisisAudit ? parseOutreachNote(outreachNote) : null,
+        hasNote: Boolean(crisisAudit),
       });
 
       res.status(200).json({ success: true });

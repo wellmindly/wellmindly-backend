@@ -37,13 +37,15 @@ CREATE TABLE IF NOT EXISTS "AdminContactNote" (
 CREATE UNIQUE INDEX IF NOT EXISTS "AdminContactNote_importKey_key" ON "AdminContactNote"("importKey");
 CREATE INDEX IF NOT EXISTS "AdminContactNote_kind_contactId_createdAt_idx" ON "AdminContactNote"("kind", "contactId", "createdAt");
 
--- TalkMindly moderation log. Append-only: ids and actions only, never post text.
+-- TalkMindly moderation log. Append-only: ids and actions only. Never post text and never admin
+-- free text (rows cannot be deleted); "hasNote" only says whether the admin wrote a note, which
+-- itself lives in "AuditLog", where it can be erased.
 CREATE TABLE IF NOT EXISTS "AdminModerationLog" (
     "id" TEXT NOT NULL,
     "itemType" TEXT NOT NULL,
     "itemId" TEXT,
     "action" TEXT NOT NULL,
-    "note" TEXT,
+    "hasNote" BOOLEAN NOT NULL DEFAULT false,
     "actorId" TEXT,
     "actorName" TEXT,
     "source" TEXT NOT NULL DEFAULT 'SERVER',

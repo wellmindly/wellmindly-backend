@@ -556,13 +556,14 @@ model AdminContactNote {
   @@index([kind, contactId, createdAt])
 }
 
-// Append-only (a database trigger rejects UPDATE and DELETE). Never holds post text.
+// Append-only (a database trigger rejects UPDATE and DELETE). Never holds post text or admin free text;
+// the escalation / outreach note itself stays in AuditLog. Erasure: docs/MIGRATIONS.md.
 model AdminModerationLog {
   id           String   @id @default(uuid())
   itemType     String
   itemId       String?
   action       String
-  note         String?
+  hasNote      Boolean  @default(false)
   actorId      String?
   actorName    String?
   source       String   @default("SERVER")

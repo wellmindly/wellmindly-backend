@@ -153,8 +153,36 @@ describe('moderation log', () => {
     expect(log.status).toBe(200);
     const mine = log.body.entries.filter((e: any) => e.itemId === n.id);
     expect(mine.map((e: any) => e.action)).toEqual(['REJECT', 'ESCALATE_COUNSELOR']);
-    expect(mine[1]).toMatchObject({ itemType: 'NOTE', note: 'Please check in', actor: { id: ids.admin, name: 'QA admin' }, source: 'SERVER' });
+    expect(mine[1]).toMatchObject({ itemType: 'NOTE', hasNote: true, actor: { id: ids.admin, name: 'QA admin' }, source: 'SERVER' });
+    expect(mine[0].hasNote).toBe(false);
     expect(JSON.stringify(log.body)).not.toContain(POST_TEXT);
+  });
+
+  it('never stores admin free text: escalation and crisis outreach notes stay in AuditLog only', async () => {
+    const ESC_NOTE = `ESCALATION-NOTE-${tag}`;
+    const OUTREACH = `OUTREACH-NOTE-${tag} counselor emailed the student today`;
+    const n = await prisma.talkNote.create({
+      data: { roomId: ids.room, userId: ids.author, nickname: 'QA Fox', avatar: 'fox', content: 'I want to kill myself tonight', status: 'FLAGGED', isReported: true },
+    });
+    await prisma.auditLog.create({ data: { action: 'TALK_CRISIS_AUTO_FLAGGED', targetEntity: 'TalkNote', targetId: n.id } });
+    expect((await request(app).post(`/api/admin/talk/${n.id}/escalate`).set(as('admin')).send({ kind: 'crisis', note: ESC_NOTE })).status).toBe(201);
+    const approve = await request(app).post(`/api/admin/talk/flagged/note/${n.id}/resolve`).set(as('admin')).send({ action: 'APPROVE', outreachNote: OUTREACH });
+    expect(approve.status).toBe(200);
+
+    const rows = await prisma.adminModerationLog.findMany({ where: { itemId: n.id }, orderBy: { createdAt: 'asc' } });
+    expect(rows.map((r) => [r.action, r.hasNote])).toEqual([['ESCALATE_CRISIS', true], ['APPROVE', true]]);
+    const raw = JSON.stringify(rows);
+    expect(raw).not.toContain(ESC_NOTE);
+    expect(raw).not.toContain('OUTREACH-NOTE');
+    expect(rows.every((r) => !('note' in r))).toBe(true);
+    const log = await request(app).get('/api/admin/shared/moderation-log?limit=200').set(as('admin'));
+    expect(JSON.stringify(log.body)).not.toContain(ESC_NOTE);
+    expect(JSON.stringify(log.body)).not.toContain('OUTREACH-NOTE');
+    // The notes are still kept where they can be erased.
+    const audit = JSON.stringify(await prisma.auditLog.findMany({ where: { targetId: n.id } }));
+    expect(audit).toContain(ESC_NOTE);
+    expect(audit).toContain('OUTREACH-NOTE');
+    await prisma.auditLog.deleteMany({ where: { targetId: n.id } });
   });
 
   it('is append-only: no edit or delete route, and the database refuses UPDATE and DELETE', async () => {
@@ -236,7 +264,8 @@ describe('POST /api/admin/shared/import', () => {
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.action).sort()).toEqual(['APPROVE', 'REJECT']);
     expect(JSON.stringify(rows)).not.toContain(POST_TEXT);
-    expect(rows.every((r) => r.note === null && r.itemId === null)).toBe(true);
+    expect(rows.every((r) => r.hasNote === false && r.itemId === null)).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain('Content verified safe');
     const log = await request(app).get('/api/admin/shared/moderation-log?limit=200').set(as('admin'));
     expect(JSON.stringify(log.body)).not.toContain(POST_TEXT);
   });
