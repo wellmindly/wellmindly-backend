@@ -549,8 +549,8 @@ async function main() {
       email: 'shivangidadhich@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: "Dual Master's degrees in Development Studies and Psychology | Founder of 'Heal With Shivangi'",
-      specializations: ['Mindset Coaching', 'Holistic Healing', 'Mental Well-being', 'Personal Transformation', 'Access Bars'],
-      bio: 'Shivangi blends her background in psychology with a deep commitment to social change. She has collaborated with global organizations like UNICEF, UNFPA, and Oxfam on projects impacting community work. As a mindset coach, she focuses on empowerment, fostering resilience, and guiding individuals through journeys of self-discovery.',
+      specializations: ['Mindset Counseling', 'Holistic Healing', 'Mental Well-being', 'Personal Transformation', 'Access Bars'],
+      bio: 'Shivangi blends her background in psychology with a deep commitment to social change. She has collaborated with global organizations like UNICEF, UNFPA, and Oxfam on projects impacting community work. As a mindset counselor, she focuses on empowerment, fostering resilience, and guiding individuals through journeys of self-discovery.',
       avatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -917,7 +917,7 @@ async function main() {
       { n: 21, room: academic, author: bob, nickname: 'QuietOwl42', avatar: 'owl', status: 'APPROVED' as const, meToo: 12, content: 'Three deadlines in one week and I keep opening my laptop and just staring at it. Anyone else freeze like this?' },
       { n: 22, room: academic, author: carol, nickname: 'SteadyFox17', avatar: 'fox', status: 'APPROVED' as const, meToo: 5, content: 'What actually helped me was writing the smallest possible next step on a sticky note. Not the whole essay. Just the next sentence.' },
       { n: 23, room: social, author: carol, nickname: 'SteadyFox17', avatar: 'fox', status: 'APPROVED' as const, meToo: 21, content: 'Second year and I still eat lunch alone most days. It is not dramatic, it is just quiet in a way I did not expect.' },
-      { n: 24, room: stress, author: bob, nickname: 'QuietOwl42', avatar: 'owl', status: 'APPROVED' as const, meToo: 8, content: 'Chest tight all week. Booked a session with a coach here, which felt like a bigger step than it sounds.' },
+      { n: 24, room: stress, author: bob, nickname: 'QuietOwl42', avatar: 'owl', status: 'APPROVED' as const, meToo: 8, content: 'Chest tight all week. Booked a session with a counselor here, which felt like a bigger step than it sounds.' },
       { n: 25, room: general, author: carol, nickname: 'SteadyFox17', avatar: 'fox', status: 'APPROVED' as const, meToo: 3, content: 'Small win: I went to bed before 1am four nights in a row. Logging it here so it counts.' },
       { n: 26, room: stress, author: bob, nickname: 'QuietOwl42', avatar: 'owl', status: 'FLAGGED' as const, meToo: 0, reported: true, content: 'This one is seeded as reported and flagged so the moderation queue has something real to act on.' },
     ];

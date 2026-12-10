@@ -700,6 +700,7 @@ router.post('/counselor', async (req: Request, res: Response) => {
   }
 });
 
+// The /coaches path and response key stay for client compatibility; user-facing copy says counselor.
 router.get('/coaches', async (_req: Request, res: Response) => {
   try {
     const counselors = await prisma.counselorProfile.findMany({
@@ -729,7 +730,7 @@ router.get('/coaches', async (_req: Request, res: Response) => {
         name,
         firstName: c.user.firstName,
         lastName: c.user.lastName,
-        role: c.credentials ? `${c.credentials.split(',')[0]}` : 'Wellbeing Coach',
+        role: c.credentials ? `${c.credentials.split(',')[0]}` : 'Counselor',
         credentials: c.credentials,
         specializations: c.specializations,
         specs: c.specializations.slice(0, 3),
@@ -743,8 +744,8 @@ router.get('/coaches', async (_req: Request, res: Response) => {
 
     res.status(200).json({ success: true, coaches: formatted });
   } catch (error) {
-    console.error('Error fetching public coaches:', error);
-    res.status(500).json({ error: 'Failed to fetch coaches' });
+    console.error('Error fetching public counselors:', error);
+    res.status(500).json({ error: 'Failed to fetch counselors' });
   }
 });
 

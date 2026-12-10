@@ -461,7 +461,7 @@ export interface EligibilityResult {
 }
 
 /**
- * Evaluates whether an email is eligible for university human coaching/counseling.
+ * Evaluates whether an email is eligible for university human counseling.
  *
  * Rule 1: Is this specific email explicitly registered in the Bypass list?
  * Rule 2: Does this email's domain match any Allowed University Domain?

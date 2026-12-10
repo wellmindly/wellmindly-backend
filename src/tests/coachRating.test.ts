@@ -39,4 +39,27 @@ describe('GET /api/contacts/coaches rating', () => {
     expect(after.rating).toBe(3);
     expect(after.totalReviews).toBe(1);
   });
+
+  it('labels a counselor without credentials "Counselor", never "Coach"', async () => {
+    const cu = await prisma.user.create({ data: { email: `nocred.${tag}@example.test`, firstName: 'No', lastName: 'Cred', role: 'COUNSELOR' } });
+    userIds.push(cu.id);
+    const profile = await prisma.counselorProfile.create({ data: { userId: cu.id, credentials: '', specializations: [], status: 'ACTIVE' } });
+    const res = await request(app).get('/api/contacts/coaches');
+    expect(res.body.coaches.find((c: any) => c.id === profile.id).role).toBe('Counselor');
+  });
+});
+
+describe('user-facing copy says "counselor", not "coach"', () => {
+  it('no seeded text or API message uses the word coach', async () => {
+    const { readFileSync } = await import('fs');
+    const { join } = await import('path');
+    const root = join(__dirname, '..', '..');
+    // String literals only (comments, identifiers and the /coaches path are not copy).
+    const literals = (file: string) =>
+      (readFileSync(join(root, file), 'utf8').match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`/g) || [])
+        .filter((l) => !/^['"`]\/coaches['"`]$/.test(l) && !/@wellmindly\.com|demo-invitation-token/.test(l));
+    const files = ['prisma/seed.ts', 'src/routes/contacts.ts', 'src/utils/mailer.ts', 'src/services/counselorPipeline.ts', 'src/routes/v1/students.ts', 'src/routes/v1/counselors.ts'];
+    const hits = files.flatMap((f) => literals(f).filter((l) => /\bcoach(es|ing)?\b/i.test(l)).map((l) => `${f}: ${l.slice(0, 80)}`));
+    expect(hits).toEqual([]);
+  });
 });
