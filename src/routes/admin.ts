@@ -14,6 +14,7 @@ import {
 } from '../services/talkEscalation';
 import {
   isCrisisFlagged,
+  crisisFlaggedIds,
   parseOutreachNote,
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
@@ -704,7 +705,17 @@ router.get(
         orderBy: { createdAt: 'desc' }
       });
 
-      res.status(200).json({ flaggedNotes, flaggedReplies });
+      // isCrisis per item, so the console can mark crisis posts and ask for an
+      // outreach note before approving. Same signals as the approval check.
+      const [crisisNotes, crisisReplies] = await Promise.all([
+        crisisFlaggedIds('TalkNote', flaggedNotes),
+        crisisFlaggedIds('TalkReply', flaggedReplies),
+      ]);
+
+      res.status(200).json({
+        flaggedNotes: flaggedNotes.map((n) => ({ ...n, isCrisis: crisisNotes.has(n.id) })),
+        flaggedReplies: flaggedReplies.map((r) => ({ ...r, isCrisis: crisisReplies.has(r.id) })),
+      });
     } catch (error) {
       console.error('Error fetching flagged content:', error);
       res.status(500).json({ error: 'Failed to fetch flagged content' });

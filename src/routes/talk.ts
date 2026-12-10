@@ -11,6 +11,7 @@ import { isValidTalkAvatar, safeTalkAvatar, prepareBio } from '../lib/talkProfil
 import {
   isSafetyReason,
   isCrisisFlagged,
+  crisisFlaggedIds,
   parseOutreachNote,
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
@@ -1177,9 +1178,14 @@ router.get(
         },
       });
 
+      const [crisisNotes, crisisReplies] = await Promise.all([
+        crisisFlaggedIds('TalkNote', flaggedNotes),
+        crisisFlaggedIds('TalkReply', flaggedReplies),
+      ]);
+
       res.status(200).json({
-        notes: flaggedNotes,
-        replies: flaggedReplies,
+        notes: flaggedNotes.map((n) => ({ ...n, isCrisis: crisisNotes.has(n.id) })),
+        replies: flaggedReplies.map((r) => ({ ...r, isCrisis: crisisReplies.has(r.id) })),
       });
     } catch (err) {
       console.error('Error fetching moderation items:', err);
