@@ -4,6 +4,7 @@ import { evaluateContentSafety } from '../utils/ai';
 import { detectCrisis } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
+import { equalsIgnoreCase } from '../lib/emailMatch';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
 import { notifyAutoCrisisFlag, notifyUnsavedCrisis, notifyProfileCrisis } from '../services/talkEscalation';
 import { validateNickname } from '../lib/nickname';
@@ -334,7 +335,7 @@ router.post('/profile', authenticateJWT, async (req: Request, res: Response) => 
       }
       if (checked.value !== user.talkNickname) {
         const existing = await prisma.user.findFirst({
-          where: { talkNickname: { equals: checked.value, mode: 'insensitive' }, NOT: { id: userId } },
+          where: { talkNickname: equalsIgnoreCase(checked.value), NOT: { id: userId } },
           select: { id: true },
         });
         if (existing) {

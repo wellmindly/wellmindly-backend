@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Request } from 'express';
 import prisma from '../lib/prisma';
+import { emailEqualsExact } from '../lib/emailMatch';
 import { sendEmail } from '../utils/mailer';
 import { escapeHtml } from '../utils/escapeHtml';
 import { env } from '../config/env';
@@ -51,7 +52,7 @@ export async function findActivatedCounselorEmails(emails: string[]): Promise<Se
 /** Marks any open invitation for this email as used (the counselor has activated). */
 export async function closeInvitationFor(email: string): Promise<void> {
   await prisma.counselorInvitation.updateMany({
-    where: { email: { equals: normalizeEmail(email), mode: 'insensitive' }, used: false },
+    where: { email: emailEqualsExact(email), used: false },
     data: { used: true },
   });
 }
@@ -318,8 +319,10 @@ export async function resolvePipelineRecord(id: string) {
 export async function removeFromPipeline(email: string): Promise<{ applications: number; invitations: number }> {
   const clean = normalizeEmail(email);
   const [applications, invitations] = await prisma.$transaction([
-    prisma.counselorOnboarding.deleteMany({ where: { email: { equals: clean, mode: 'insensitive' } } }),
-    prisma.counselorInvitation.deleteMany({ where: { email: { equals: clean, mode: 'insensitive' }, used: false } }),
+    // Exact match: `equals` + insensitive is an unescaped ILIKE, so `_`/`%` in the
+    // address used to delete other people's applications and invitations.
+    prisma.counselorOnboarding.deleteMany({ where: { email: emailEqualsExact(clean) } }),
+    prisma.counselorInvitation.deleteMany({ where: { email: emailEqualsExact(clean), used: false } }),
   ]);
   return { applications: applications.count, invitations: invitations.count };
 }

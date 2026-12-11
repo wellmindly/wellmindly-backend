@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import prisma from '../../lib/prisma';
+import { emailEqualsExact } from '../../lib/emailMatch';
 import { authenticateJWT, requireRoles, AuthenticatedRequest } from '../../middleware/rbac';
 import { sendSuccess, sendError } from '../../utils/response';
 import { sendEmail } from '../../utils/mailer';
@@ -53,7 +54,7 @@ router.post('/counselors/invite', async (req: AuthenticatedRequest, res: Respons
 
   // Check if a registered user already exists with this email
   const existingUser = await prisma.user.findFirst({
-    where: { email: { equals: cleanEmail, mode: 'insensitive' } },
+    where: { email: emailEqualsExact(cleanEmail) },
     include: { counselorProfile: { select: { id: true } } },
   });
   if (existingUser) {
