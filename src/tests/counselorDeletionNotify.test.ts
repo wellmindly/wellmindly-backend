@@ -26,6 +26,8 @@ vi.mock('../lib/prisma', () => {
     counselorAvailabilityException: { deleteMany: vi.fn().mockResolvedValue({}) },
     counselorProfile: { update: vi.fn().mockResolvedValue({}) },
     notification: { deleteMany: vi.fn().mockResolvedValue({}) },
+    deviceToken: { deleteMany: vi.fn().mockResolvedValue({}) },
+    notificationPreference: { deleteMany: vi.fn().mockResolvedValue({}) },
     counselorInvitation: { deleteMany: vi.fn().mockResolvedValue({}) },
     auditLog: { updateMany: vi.fn().mockResolvedValue({}) },
   };

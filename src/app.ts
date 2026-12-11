@@ -12,6 +12,7 @@ import universityRouter from './routes/university';
 import chatRouter from './routes/chat';
 import contactsRouter from './routes/contacts';
 import talkRouter from './routes/talk';
+import notificationsRouter from './routes/notifications';
 import v1AdminRouter from './routes/v1/admin';
 import v1CounselorsRouter from './routes/v1/counselors';
 import v1StudentsRouter from './routes/v1/students';
@@ -94,6 +95,8 @@ app.use(['/api/chat', '/api/talk'], express.json({ limit: '256kb' }));
 app.use('/api/quizzes/submit', express.json({ limit: SUBMIT_BODY_LIMIT }));
 // The one-time admin localStorage import is a few hundred kB at most.
 app.use('/api/admin/shared/import', express.json({ limit: '2mb' }));
+// Push token registration and notification switches: a few hundred bytes.
+app.use('/api/notifications', express.json({ limit: '16kb' }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
@@ -157,6 +160,7 @@ app.use('/api/university', universityRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/contacts', contactsRouter);
 app.use('/api/talk', talkRouter);
+app.use('/api/notifications', notificationsRouter);
 
 // API v1 Production Endpoints
 app.use('/api/v1/admin', v1AdminRouter);

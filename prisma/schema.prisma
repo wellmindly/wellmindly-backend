@@ -68,6 +68,8 @@ model User {
   studentSessions   CounselorSession[] @relation("StudentSessions")
   auditLogs         AuditLog[] @relation("ActorAuditLogs")
   notifications     Notification[]
+  deviceTokens      DeviceToken[]
+  notificationPreference NotificationPreference?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -523,6 +525,43 @@ model Notification {
   createdAt          DateTime         @default(now())
 
   @@index([userId, read])
+}
+
+enum DevicePlatform {
+  android
+  ios
+  web
+}
+
+// Push registration for one app install (FCM token). A token belongs to one user at a time:
+// registering it again from another account moves it. Removed on logout and on account deletion.
+model DeviceToken {
+  id                 String           @id @default(uuid())
+  userId             String
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token              String           @unique
+  platform           DevicePlatform
+  appVersion         String?
+  createdAt          DateTime         @default(now())
+  lastSeenAt         DateTime         @default(now())
+
+  @@index([userId])
+}
+
+// Notification switches, one row per user. No row means the defaults below.
+// Wave 1 groups default on, wave 2 groups (daily check-in, quiz nudges) are opt-in.
+model NotificationPreference {
+  userId             String           @id
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionReminders   Boolean          @default(true)
+  talkReplies        Boolean          @default(true)
+  dailyCheckIn       Boolean          @default(false)
+  quizNudges         Boolean          @default(false)
+  dailyReminderTime  String           @default("20:00")
+  timezone           String?
+  quietHoursStart    String           @default("22:00")
+  quietHoursEnd      String           @default("08:00")
+  updatedAt          DateTime         @updatedAt
 }
 
 model AllowedUniversityDomain {
