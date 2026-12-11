@@ -86,37 +86,53 @@ export function hashOtpCode(code: string): string {
  * when it is empty). Mutators must be synchronous and must not throw.
  */
 export type ThrottleMutator<T> = (state: ThrottleState) => T;
+/** Same, over several rows at once (states in the order the keys were given). */
+export type ThrottleMultiMutator<T> = (states: ThrottleState[]) => T;
+
+export interface ThrottleRowKey {
+  scope: string;
+  key: string;
+}
 
 export interface ThrottleStore {
   update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T>;
+  /** Reads, changes and saves several rows as one atomic step. */
+  updateMany<T>(rows: ThrottleRowKey[], fn: ThrottleMultiMutator<T>): Promise<T>;
   /** Test helper: forget everything in one scope. */
   clearScope(scope: string): Promise<void>;
 }
 
 const MAX_MEMORY_KEYS = 50_000;
+const cloneState = (s: ThrottleState): ThrottleState => ({ ...s, events: [...s.events] });
 
 /** Process-local store: the fallback, and what unit tests with a mocked prisma use. */
 export class MemoryThrottleStore implements ThrottleStore {
   private rows = new Map<string, ThrottleState>();
 
-  async update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
-    const id = `${scope}\u0000${hashThrottleKey(key)}`;
-    const current = this.rows.get(id);
-    const state: ThrottleState = current ? { ...current, events: [...current.events] } : emptyThrottleState();
-    const before = canonical(state);
-    const result = fn(state);
-    if (canonical(state) !== before) {
-      if (isEmptyState(state)) {
-        this.rows.delete(id);
-      } else {
-        this.rows.delete(id); // re-insert so Map order is least recently written first
-        if (this.rows.size >= MAX_MEMORY_KEYS) {
-          const oldest = this.rows.keys().next().value;
-          if (oldest !== undefined) this.rows.delete(oldest);
-        }
-        this.rows.set(id, state);
+  update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
+    return this.updateMany([{ scope, key }], (states) => fn(states[0]));
+  }
+
+  // No await before the mutator runs, so the read-change-save is atomic within this process.
+  async updateMany<T>(rows: ThrottleRowKey[], fn: ThrottleMultiMutator<T>): Promise<T> {
+    const ids = rows.map((r) => `${r.scope}\u0000${hashThrottleKey(r.key)}`);
+    const states = ids.map((id) => {
+      const current = this.rows.get(id);
+      return current ? cloneState(current) : emptyThrottleState();
+    });
+    const before = states.map(canonical);
+    const result = fn(states);
+    states.forEach((state, i) => {
+      if (canonical(state) === before[i]) return;
+      const id = ids[i];
+      this.rows.delete(id); // re-insert so Map order is least recently written first
+      if (isEmptyState(state)) return;
+      if (this.rows.size >= MAX_MEMORY_KEYS) {
+        const oldest = this.rows.keys().next().value;
+        if (oldest !== undefined) this.rows.delete(oldest);
       }
-    }
+      this.rows.set(id, state);
+    });
     return result;
   }
 
@@ -136,48 +152,59 @@ const SWEEP_EVERY_MS = 60 * 60 * 1000;
 export class DbThrottleStore implements ThrottleStore {
   private lastSweep = 0;
 
-  async update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
-    const keyHash = hashThrottleKey(key);
+  update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
+    return this.updateMany([{ scope, key }], (states) => fn(states[0]));
+  }
+
+  async updateMany<T>(rows: ThrottleRowKey[], fn: ThrottleMultiMutator<T>): Promise<T> {
+    const keys = rows.map((r) => ({ scope: r.scope, keyHash: hashThrottleKey(r.key) }));
     const now = Date.now();
     const result = await prisma.$transaction(async (tx) => {
-      // Serialises every change to this (scope, key) across instances, whether or not the row exists yet.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${scope}:${keyHash}`}, 0))`;
-      const row = await tx.authThrottle.findUnique({ where: { scope_keyHash: { scope, keyHash } } });
-      const state: ThrottleState = row
-        ? {
-            failures: row.failures,
-            failuresSince: ms(row.failuresSince),
-            lockedUntil: ms(row.lockedUntil),
-            lockLevel: row.lockLevel,
-            lastLockedAt: ms(row.lastLockedAt),
-            events: (row.events ?? []).map((d) => d.getTime()),
-            codeHash: row.codeHash,
-            codeExpiresAt: ms(row.codeExpiresAt),
-          }
-        : emptyThrottleState();
-      const before = canonical(state);
-      const out = fn(state);
-      if (canonical(state) !== before) {
+      // Serialises every change to these rows across instances, whether or not they exist yet.
+      // Locks are always taken in sorted order, so two multi-row updates cannot deadlock.
+      const lockNames = Array.from(new Set(keys.map((k) => `${k.scope}:${k.keyHash}`))).sort();
+      for (const name of lockNames) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+      }
+      const found = await Promise.all(
+        keys.map((k) => tx.authThrottle.findUnique({ where: { scope_keyHash: k } }))
+      );
+      const states: ThrottleState[] = found.map((row) =>
+        row
+          ? {
+              failures: row.failures,
+              failuresSince: ms(row.failuresSince),
+              lockedUntil: ms(row.lockedUntil),
+              lockLevel: row.lockLevel,
+              lastLockedAt: ms(row.lastLockedAt),
+              events: (row.events ?? []).map((d: Date) => d.getTime()),
+              codeHash: row.codeHash,
+              codeExpiresAt: ms(row.codeExpiresAt),
+            }
+          : emptyThrottleState()
+      );
+      const before = states.map(canonical);
+      const out = fn(states);
+      for (let i = 0; i < keys.length; i++) {
+        const state = states[i];
+        if (canonical(state) === before[i]) continue;
+        const where = { scope_keyHash: keys[i] };
         if (isEmptyState(state)) {
-          if (row) await tx.authThrottle.delete({ where: { scope_keyHash: { scope, keyHash } } });
-        } else {
-          const data = {
-            failures: state.failures,
-            failuresSince: date(state.failuresSince),
-            lockedUntil: date(state.lockedUntil),
-            lockLevel: state.lockLevel,
-            lastLockedAt: date(state.lastLockedAt),
-            events: state.events.map((t) => new Date(t)),
-            codeHash: state.codeHash,
-            codeExpiresAt: date(state.codeExpiresAt),
-            updatedAt: new Date(now),
-          };
-          await tx.authThrottle.upsert({
-            where: { scope_keyHash: { scope, keyHash } },
-            create: { scope, keyHash, ...data },
-            update: data,
-          });
+          if (found[i]) await tx.authThrottle.delete({ where });
+          continue;
         }
+        const data = {
+          failures: state.failures,
+          failuresSince: date(state.failuresSince),
+          lockedUntil: date(state.lockedUntil),
+          lockLevel: state.lockLevel,
+          lastLockedAt: date(state.lastLockedAt),
+          events: state.events.map((t) => new Date(t)),
+          codeHash: state.codeHash,
+          codeExpiresAt: date(state.codeExpiresAt),
+          updatedAt: new Date(now),
+        };
+        await tx.authThrottle.upsert({ where, create: { ...keys[i], ...data }, update: data });
       }
       return out;
     });
@@ -217,10 +244,14 @@ export class ResilientThrottleStore implements ThrottleStore {
     return typeof (prisma as unknown as { $transaction?: unknown }).$transaction === 'function';
   }
 
-  async update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
+  update<T>(scope: string, key: string, fn: ThrottleMutator<T>): Promise<T> {
+    return this.updateMany([{ scope, key }], (states) => fn(states[0]));
+  }
+
+  async updateMany<T>(rows: ThrottleRowKey[], fn: ThrottleMultiMutator<T>): Promise<T> {
     if (this.dbUsable()) {
       try {
-        return await this.db.update(scope, key, fn);
+        return await this.db.updateMany(rows, fn);
       } catch (err) {
         const now = Date.now();
         if (now - this.lastWarn > WARN_EVERY_MS) {
@@ -230,7 +261,7 @@ export class ResilientThrottleStore implements ThrottleStore {
         }
       }
     }
-    return this.memory.update(scope, key, fn);
+    return this.memory.updateMany(rows, fn);
   }
 
   async clearScope(scope: string): Promise<void> {

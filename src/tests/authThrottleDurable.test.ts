@@ -7,7 +7,7 @@ import {
   LOGIN_LOCK_MEMORY_MS,
   LOGIN_FAILURE_WINDOW_MS,
 } from '../lib/attemptLimiter';
-import { OtpStore, OTP_MAX_ATTEMPTS, OTP_GUESS_BURST } from '../lib/otpStore';
+import { OtpStore, OTP_MAX_ATTEMPTS, OTP_GUESS_BURST, OTP_SENDS_PER_WINDOW, OTP_ABSOLUTE_SENDS_PER_DAY } from '../lib/otpStore';
 import {
   DbThrottleStore,
   MemoryThrottleStore,
@@ -190,6 +190,25 @@ describe('durable one-time codes (database)', () => {
     expect(await b.consume(email, '135790')).toBe('LIMITED');
   });
 
+  it('20 parallel sends from one IP, across two instances: exactly 3 allowed', async () => {
+    const email = `otp-burst-${sfx}@example.test`;
+    const a = otp('otpburst');
+    const b = otp('otpburst');
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).reserveSend(email, '203.0.113.20')));
+    expect(results.filter((r) => r === 'OK')).toHaveLength(OTP_SENDS_PER_WINDOW);
+  });
+
+  it('100 parallel sends from 100 IPs: at most 40 allowed, and both rows agree', async () => {
+    const email = `otp-bomb-${sfx}@example.test`;
+    const a = otp('otpbomb');
+    const b = otp('otpbomb');
+    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => (i % 2 ? a : b).reserveSend(email, `10.9.0.${i}`)));
+    expect(results.filter((r) => r === 'OK')).toHaveLength(OTP_ABSOLUTE_SENDS_PER_DAY);
+    const perEmail = await prisma.authThrottle.findFirst({ where: { scope: `${scope('otpbomb')}:send` } });
+    expect(perEmail?.events).toHaveLength(OTP_ABSOLUTE_SENDS_PER_DAY);
+    expect(await prisma.authThrottle.count({ where: { scope: `${scope('otpbomb')}:send-ip` } })).toBe(OTP_ABSOLUTE_SENDS_PER_DAY);
+  }, 30000);
+
   it('send limits per email and IP are shared between instances', async () => {
     const email = `otp-send-${sfx}@example.test`;
     const a = otp('otpsend');
@@ -215,6 +234,7 @@ describe('fallback when the database cannot be used', () => {
   it('uses process memory (the old behaviour) instead of failing open, and warns without details', async () => {
     const broken: ThrottleStore = {
       update: async () => { throw new Error('connect ECONNREFUSED postgres://secret@host'); },
+      updateMany: async () => { throw new Error('connect ECONNREFUSED postgres://secret@host'); },
       clearScope: async () => { throw new Error('down'); },
     };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

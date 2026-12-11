@@ -23,6 +23,7 @@ import {
   OTP_SENDS_PER_WINDOW,
   OTP_SENDS_PER_DAY,
   OTP_GLOBAL_SENDS_PER_DAY,
+  OTP_ABSOLUTE_SENDS_PER_DAY,
   OTP_SEND_WINDOW_MS,
   OTP_DAY_MS,
   OTP_MAX_ATTEMPTS,
@@ -62,9 +63,19 @@ describe('OtpStore', () => {
       expect(r.slice(OTP_SENDS_PER_DAY)).toEqual(['RATE_LIMITED', 'RATE_LIMITED']);
     });
 
-    it('a flood from many IPs never blocks the owner: an IP with no code in 15 minutes always gets one', async () => {
-      for (let i = 0; i < 100; i++) expect(await store.reserveSend('v@x.com', `10.0.${i >> 8}.${i & 255}`)).toBe('OK');
-      expect(await store.reserveSend('v@x.com', IP)).toBe('OK'); // the owner, after 100 sends today
+    it('a flood from other IPs does not block the owner below the ceiling', async () => {
+      for (let i = 0; i < OTP_ABSOLUTE_SENDS_PER_DAY - 1; i++) expect(await store.reserveSend('v@x.com', `10.0.0.${i}`)).toBe('OK');
+      expect(await store.reserveSend('v@x.com', IP)).toBe('OK'); // the owner, after 39 sends today
+    });
+
+    it('never sends more than 40 codes a day to one address, however many IPs ask', async () => {
+      let ok = 0;
+      for (let i = 0; i < 100; i++) if ((await store.reserveSend('bomb@x.com', `10.2.${i >> 8}.${i & 255}`)) === 'OK') ok++;
+      for (let i = 0; i < 100; i++) if ((await store.reserveSend('bomb@x.com', `2001:db8:${i}::1`)) === 'OK') ok++;
+      expect(ok).toBe(OTP_ABSOLUTE_SENDS_PER_DAY);
+      expect(OTP_ABSOLUTE_SENDS_PER_DAY).toBeLessThanOrEqual(40);
+      vi.advanceTimersByTime(OTP_DAY_MS + 1000);
+      expect(await store.reserveSend('bomb@x.com', IP)).toBe('OK'); // the window rolls
     });
 
     it('caps repeat sends per email at the global daily limit', async () => {

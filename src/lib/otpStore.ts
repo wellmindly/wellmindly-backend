@@ -11,16 +11,19 @@ import { authThrottleStore, hashOtpCode, ThrottleStore } from './authThrottleSto
  *
  * Goals: (1) someone who does not read the inbox cannot keep an address from
  * getting and using a code for more than about 15-20 minutes by a burst of
- * requests; (2) guessing the 6-digit code succeeds with probability at most
+ * requests (short of the 40-a-day send ceiling, below); (2) guessing the 6-digit code succeeds with probability at most
  * 1e-4 per email per day, however many IPs or codes are used.
  *
  * Sends (rows "<scope>:send-ip", "<scope>:send"):
  *  - per email + client IP (IPv6 grouped by /64): OTP_SENDS_PER_WINDOW per 15
  *    minutes and OTP_SENDS_PER_DAY per 24 hours;
- *  - per email: OTP_GLOBAL_SENDS_PER_DAY per 24 hours, an inbox-flood cap,
- *    EXCEPT that an IP which has not had a code for this email in the last 15
- *    minutes may always have one. So a flood from other IPs never blocks the
- *    owner's own request;
+ *  - per email: OTP_GLOBAL_SENDS_PER_DAY (30) per 24 hours, EXCEPT that an IP
+ *    which has not had a code for this email in the last 15 minutes may still
+ *    have one, up to OTP_ABSOLUTE_SENDS_PER_DAY (40), a hard ceiling nothing
+ *    exceeds. So a flood from other IPs does not block the owner's own request
+ *    until the flood itself reaches 40 in 24 hours, and no address gets more
+ *    than 40 codes a day however many IPs are used;
+ *  - each send is checked and recorded in one atomic step over both rows.
  *  - wrong guesses never block sending.
  *  All checked before any account lookup, so the answer is the same whether or
  *  not the address has an account.
@@ -38,7 +41,12 @@ import { authThrottleStore, hashOtpCode, ThrottleStore } from './authThrottleSto
  *  - codes are compared in constant time (on keyed SHA-256 digests, so length
  *    does not leak either).
  *
- * Trade-off: an attacker who keeps spending every guess token as it refills
+ * Trade-off (sends): an attacker with enough IPs can push an address to the
+ * 40-a-day ceiling, after which it gets no codes until the oldest of those
+ * sends is 24 hours old. The ceiling is what bounds email bombing; reaching it
+ * takes 40 emails to the inbox, which the owner sees.
+ *
+ * Trade-off (guesses): an attacker who keeps spending every guess token as it refills
  * (continuously, for as long as they want the address blocked) can keep codes
  * for that address unusable. A burst attack blocks for at most about 18
  * minutes. None of this locks the account itself: password sign-in and Google
@@ -49,6 +57,8 @@ export const OTP_SENDS_PER_WINDOW = 3;
 export const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
 export const OTP_SENDS_PER_DAY = 10;
 export const OTP_GLOBAL_SENDS_PER_DAY = 30;
+/** Hard ceiling per email per 24 hours; nothing goes above it. */
+export const OTP_ABSOLUTE_SENDS_PER_DAY = 40;
 export const OTP_DAY_MS = 24 * 60 * 60 * 1000;
 export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_GUESS_BURST = 10;
@@ -88,27 +98,25 @@ export class OtpStore {
   async reserveSend(key: string, ip?: unknown): Promise<OtpSendCheck> {
     const now = Date.now();
     const ipKey = `${key}\u0000${ipBucket(ip)}`;
-    const perIp = await this.store.update(`${this.scope}:send-ip`, ipKey, (s) => {
-      s.events = prune(s.events, now);
-      const recent = s.events.filter((t) => now - t < OTP_SEND_WINDOW_MS).length;
-      if (recent >= OTP_SENDS_PER_WINDOW || s.events.length >= OTP_SENDS_PER_DAY) return null;
-      return { firstInWindow: recent === 0 };
-    });
-    if (!perIp) return 'RATE_LIMITED';
-
-    const allowed = await this.store.update(`${this.scope}:send`, key, (s) => {
-      s.events = prune(s.events, now);
-      if (s.events.length >= OTP_GLOBAL_SENDS_PER_DAY && !perIp.firstInWindow) return false;
-      s.events.push(now);
-      return true;
-    });
-    if (!allowed) return 'RATE_LIMITED';
-
-    await this.store.update(`${this.scope}:send-ip`, ipKey, (s) => {
-      s.events = prune(s.events, now);
-      s.events.push(now);
-    });
-    return 'OK';
+    // Check and record both rows in one atomic step (one transaction, both rows locked), so
+    // concurrent requests cannot all pass the check before any of them is recorded.
+    return this.store.updateMany(
+      [
+        { scope: `${this.scope}:send-ip`, key: ipKey },
+        { scope: `${this.scope}:send`, key },
+      ],
+      ([perIp, perEmail]): OtpSendCheck => {
+        perIp.events = prune(perIp.events, now);
+        perEmail.events = prune(perEmail.events, now);
+        const recentFromIp = perIp.events.filter((t) => now - t < OTP_SEND_WINDOW_MS).length;
+        if (recentFromIp >= OTP_SENDS_PER_WINDOW || perIp.events.length >= OTP_SENDS_PER_DAY) return 'RATE_LIMITED';
+        if (perEmail.events.length >= OTP_ABSOLUTE_SENDS_PER_DAY) return 'RATE_LIMITED';
+        if (perEmail.events.length >= OTP_GLOBAL_SENDS_PER_DAY && recentFromIp > 0) return 'RATE_LIMITED';
+        perIp.events.push(now);
+        perEmail.events.push(now);
+        return 'OK';
+      }
+    );
   }
 
   /** Stores a freshly issued code (as a keyed digest), replacing any earlier one. */
