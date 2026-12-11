@@ -77,14 +77,26 @@ export function loadFcmConfig(env: NodeJS.ProcessEnv = process.env): { config: F
 
 /** Classifies an FCM v1 error response. Exported for tests. */
 export function classifyFcmError(status: number, body: unknown): FcmSendResult {
-  const err = (body as { error?: { status?: string; message?: string; details?: { errorCode?: string }[] } } | null)?.error;
+  const err = (
+    body as {
+      error?: {
+        status?: string;
+        message?: string;
+        details?: { '@type'?: string; errorCode?: string; fieldViolations?: { field?: string }[] }[];
+      };
+    } | null
+  )?.error;
   const fcmCode = err?.details?.find((d) => typeof d?.errorCode === 'string')?.errorCode;
   const code = fcmCode || err?.status || `HTTP_${status}`;
   // UNREGISTERED: the app was uninstalled or the token expired.
   // INVALID_ARGUMENT is also what FCM returns for a malformed token, but equally for a bad
   // payload; pruning on the latter would wipe every user's tokens, so only prune when FCM says
-  // the problem is the registration token.
-  const tokenProblem = /registration token/i.test(err?.message || '');
+  // the problem is the registration token: its message says so, or a google.rpc.BadRequest detail
+  // names the field message.token.
+  const tokenField = (err?.details ?? []).some(
+    (d) => Array.isArray(d?.fieldViolations) && d.fieldViolations.some((v) => v?.field === 'message.token')
+  );
+  const tokenProblem = tokenField || /registration token/i.test(err?.message || '');
   const prune = code === 'UNREGISTERED' || (code === 'INVALID_ARGUMENT' && tokenProblem);
   return { ok: false, prune, code };
 }
@@ -116,7 +128,10 @@ export function createFcmClient(config: FcmConfig, deps?: Partial<FcmDeps>): Fcm
           token: m.token,
           notification: { title: m.title, body: m.body },
           data: m.data,
-          android: { priority: 'HIGH', notification: { channel_id: m.channelId } },
+          // PRIVATE: on a secure lock screen Android shows only the app name, not the title or body.
+          // APNs has no per-message equivalent; iOS shows previews only when unlocked by default
+          // (Settings > Notifications > Show Previews: When Unlocked), and the text is neutral anyway.
+          android: { priority: 'HIGH', notification: { channel_id: m.channelId, visibility: 'PRIVATE' } },
           apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
         },
       };

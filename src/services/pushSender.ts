@@ -17,9 +17,9 @@ import { getFcmClient } from './fcm';
  *     push is skipped instead. The check and the slot reservation run under a per-user lock.
  *  4. Sends through FCM to each of the user's devices and deletes tokens FCM reports as dead.
  *
- * Text comes only from the fixed PUSH_TEMPLATES below: neutral lock-screen copy with no scores,
- * mood, counselor names or crisis words. There is deliberately no crisis kind: crisis follow-ups
- * stay in-app only until a counselor reviews the wording (OWNER item 32, step 4).
+ * Text comes only from the fixed PUSH_TEMPLATES below: neutral lock-screen copy that does not reveal
+ * counseling, scores, mood or crisis to anyone glancing at the phone ("session", never "counseling session").
+ * There is deliberately no crisis kind: crisis follow-ups stay in-app only until a counselor reviews the wording (OWNER item 32, step 4).
  * Without FCM_SERVICE_ACCOUNT_JSON / FCM_PROJECT_ID the push is a logged no-op (NOT_CONFIGURED).
  */
 
@@ -40,10 +40,10 @@ interface PushTemplate {
 const SESSIONS = '/dashboard?tab=sessionbooking';
 
 export const PUSH_TEMPLATES = {
-  session_booked: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session booked', body: 'Your counseling session is confirmed. Open Wellmindly for the details.' },
-  session_changed: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session update', body: 'One of your counseling sessions has changed. Open Wellmindly for the details.' },
-  session_1h: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session in about an hour', body: 'Your counseling session starts in about an hour.' },
-  session_10m: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session starting soon', body: 'Your counseling session starts in about 10 minutes.' },
+  session_booked: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session booked', body: 'Your session is confirmed. Open Wellmindly for the details.' },
+  session_changed: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session update', body: 'One of your sessions has changed. Open Wellmindly for the details.' },
+  session_1h: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session in about an hour', body: 'Your session starts in about an hour.' },
+  session_10m: { group: 'sessionReminders', priority: true, route: SESSIONS, title: 'Session starting soon', body: 'Your session starts in about 10 minutes.' },
   session_feedback: { group: 'sessionReminders', priority: false, route: SESSIONS, title: 'How did your session go?', body: 'Tell us in a minute. It helps us improve.' },
   talk_reply: { group: 'talkReplies', priority: false, route: '/dashboard?tab=talkmindly', title: 'New reply in TalkMindly', body: 'Someone replied to your post.' },
   daily_checkin: { group: 'dailyCheckIn', priority: false, route: '/dashboard?tab=checkin', title: 'Daily check-in', body: 'How are you doing today? It takes a few seconds.' },

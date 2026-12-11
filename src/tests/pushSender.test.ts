@@ -81,6 +81,14 @@ describe('templates', () => {
     }
   });
 
+  it('lock-screen text never reveals counseling, therapy, mental health, crisis, mood or scores', () => {
+    for (const t of Object.values(PUSH_TEMPLATES)) {
+      for (const text of [t.title, t.body]) {
+        expect(text).not.toMatch(/counsel|therap|mental|crisis|mood|score/i);
+      }
+    }
+  });
+
   it('refuses unknown kinds, including anything crisis-like', async () => {
     const u = await mkUser('kinds');
     for (const kind of ['crisis_followup', 'toString', '__proto__', 'custom']) {
@@ -285,7 +293,7 @@ describe('FCM HTTP v1 client (fetch is faked, never Google)', () => {
         token: 'tok-123',
         notification: { title: 'T', body: 'B' },
         data: { kind: 'talk_reply', route: '/x' },
-        android: { priority: 'HIGH', notification: { channel_id: 'talkReplies' } },
+        android: { priority: 'HIGH', notification: { channel_id: 'talkReplies', visibility: 'PRIVATE' } },
         apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
       },
     });
@@ -298,6 +306,19 @@ describe('FCM HTTP v1 client (fetch is faked, never Google)', () => {
     expect(classifyFcmError(404, unreg)).toEqual({ ok: false, prune: true, code: 'UNREGISTERED' });
     expect(classifyFcmError(400, badToken)).toEqual({ ok: false, prune: true, code: 'INVALID_ARGUMENT' });
     expect(classifyFcmError(400, badPayload)).toEqual({ ok: false, prune: false, code: 'INVALID_ARGUMENT' });
+    const badTokenField = {
+      error: {
+        status: 'INVALID_ARGUMENT',
+        message: 'Request contains an invalid argument.',
+        details: [
+          { '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'INVALID_ARGUMENT' },
+          { '@type': 'type.googleapis.com/google.rpc.BadRequest', fieldViolations: [{ field: 'message.token', description: 'Invalid registration token' }] },
+        ],
+      },
+    };
+    expect(classifyFcmError(400, badTokenField)).toEqual({ ok: false, prune: true, code: 'INVALID_ARGUMENT' });
+    const badDataField = { error: { ...badTokenField.error, details: [badTokenField.error.details[0], { '@type': 'type.googleapis.com/google.rpc.BadRequest', fieldViolations: [{ field: 'message.data[0].value' }] }] } };
+    expect(classifyFcmError(400, badDataField)).toEqual({ ok: false, prune: false, code: 'INVALID_ARGUMENT' });
     expect(classifyFcmError(503, { error: { status: 'UNAVAILABLE', details: [{ errorCode: 'UNAVAILABLE' }] } })).toMatchObject({ prune: false, code: 'UNAVAILABLE' });
     expect(classifyFcmError(500, null)).toEqual({ ok: false, prune: false, code: 'HTTP_500' });
 
