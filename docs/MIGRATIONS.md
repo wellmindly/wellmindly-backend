@@ -88,10 +88,11 @@ that needs it; the hook applies it before the new code serves traffic.
 - After a failed migration, Prisma records it as failed and every later
   `migrate deploy` stops with **P3009**. Recovery (owner, from the laptop, with
   `DATABASE_URL` set as in the baseline steps):
-  1. Take a manual RDS snapshot first.
+  1. Take a snapshot first, as in step 1 of the baseline above (Operations
+     workflow, task `snapshot-database`, account 483591406664).
   2. `npx prisma migrate status` to see which migration failed and why.
   3. Check by hand what the failed migration already applied (`\d "Table"` in
-     psql, or `db-check.js`). Only `IF NOT EXISTS` / guarded statements are safe
+     psql, or a `SELECT` on `information_schema.columns` / `pg_indexes`). Only `IF NOT EXISTS` / guarded statements are safe
      to run twice; an unguarded statement that already ran will fail again.
   4. Fix the cause:
      - Transient (lock timeout, connection drop): no file change; retry off-hours.
