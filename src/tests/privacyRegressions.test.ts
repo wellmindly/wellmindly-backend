@@ -113,8 +113,14 @@ describe('Auth and upload hardening', () => {
 
     for (let i = 0; i < 4; i++) expect((await attempt('000000')).body.error).toBe('Incorrect verification code');
     expect((await attempt('000000')).body.error).toMatch(/Too many incorrect attempts/);
-    // The email stays locked (15 min) rather than reverting to "no code", so a new code cannot reset the counter.
+    // The code is now void. A new code starts its own 5-guess count, but not a new per-email
+    // budget: after 10 wrong guesses in a burst, codes are not evaluated for a while.
+    expect((await attempt('000000')).body.error).toMatch(/request a verification code/i);
+    expect((await request(app).post('/api/auth/send-otp').send({ email })).status).toBe(200);
+    for (let i = 0; i < 4; i++) expect((await attempt('000000')).body.error).toBe('Incorrect verification code');
     expect((await attempt('000000')).body.error).toMatch(/Too many incorrect attempts/);
+    expect((await request(app).post('/api/auth/send-otp').send({ email })).status).toBe(200);
+    expect((await attempt('000000')).body.error).toMatch(/Too many incorrect codes/);
   });
 
   it('never BCCs a sign-up code, and reports a failed send instead of claiming success', async () => {

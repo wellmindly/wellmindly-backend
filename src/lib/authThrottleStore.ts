@@ -16,7 +16,7 @@ import { env } from '../config/env';
  * runs against an in-process map instead: the behaviour this replaced, never a
  * fail-open. A warning is logged at most once a minute.
  *
- * Keys are normalised emails. They are stored as an HMAC (keyed by JWT_SECRET),
+ * Keys are normalised emails. They are stored as an HMAC (key derived from JWT_SECRET),
  * so the table holds no email addresses; unknown addresses get rows exactly like
  * real ones, so it does not say who has an account either.
  */
@@ -60,13 +60,24 @@ function canonical(s: ThrottleState): string {
   return isEmptyState(s) ? '' : JSON.stringify(s);
 }
 
+/**
+ * A key used only here, derived from JWT_SECRET, so throttle digests never share a key with JWT
+ * signing. Rotating JWT_SECRET still changes it, which resets every counter and voids codes
+ * in flight (people request a new code).
+ */
+let derivedKey: Buffer | null = null;
+function throttleKey(): Buffer {
+  if (!derivedKey) derivedKey = crypto.createHmac('sha256', env.JWT_SECRET).update('auth-throttle-v1').digest();
+  return derivedKey;
+}
+
 export function hashThrottleKey(key: string): string {
-  return crypto.createHmac('sha256', env.JWT_SECRET).update(`auth-throttle:${key}`).digest('hex');
+  return crypto.createHmac('sha256', throttleKey()).update(`key:${key}`).digest('hex');
 }
 
 /** Keyed digest of a one-time code (constant length, so comparing it leaks nothing). */
 export function hashOtpCode(code: string): string {
-  return crypto.createHmac('sha256', env.JWT_SECRET).update(`otp-code:${code}`).digest('hex');
+  return crypto.createHmac('sha256', throttleKey()).update(`otp-code:${code}`).digest('hex');
 }
 
 /**

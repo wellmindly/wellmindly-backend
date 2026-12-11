@@ -7,7 +7,7 @@ import {
   LOGIN_LOCK_MEMORY_MS,
   LOGIN_FAILURE_WINDOW_MS,
 } from '../lib/attemptLimiter';
-import { OtpStore, OTP_MAX_ATTEMPTS } from '../lib/otpStore';
+import { OtpStore, OTP_MAX_ATTEMPTS, OTP_GUESS_BURST } from '../lib/otpStore';
 import {
   DbThrottleStore,
   MemoryThrottleStore,
@@ -138,45 +138,67 @@ describe('durable sign-in lockout (database)', () => {
 
 describe('durable one-time codes (database)', () => {
   const otp = (name: string) => {
-    used.add(scope(name));
+    for (const suffix of ['', ':send', ':send-ip']) used.add(scope(name) + suffix);
     return new OtpStore(new DbThrottleStore(), scope(name));
   };
 
   it('a code issued before a restart still verifies after it, and is stored only as a digest', async () => {
     const email = `otp-${sfx}@example.test`;
     const a = otp('otp');
-    expect(await a.reserveSend(email)).toBe('OK');
+    expect(await a.reserveSend(email, '203.0.113.1')).toBe('OK');
     await a.set(email, '123456', 5 * MIN);
     const row = await prisma.authThrottle.findFirst({ where: { scope: scope('otp') } });
     expect(row?.codeHash).toBeTruthy();
     expect(row?.codeHash).not.toContain('123456');
 
     const b = otp('otp');
-    expect(await b.check(email, '123456')).toBe('OK');
-    await b.delete(email);
-    expect(await a.check(email, '123456')).toBe('MISSING');
+    expect(await b.consume(email, '123456')).toBe('OK');
+    expect(await a.consume(email, '123456')).toBe('MISSING'); // consumed
   });
 
-  it('wrong guesses add up across instances and lock the address', async () => {
+  it('a right code used by two instances at the same moment succeeds once', async () => {
+    const email = `otp-race-${sfx}@example.test`;
+    const a = otp('otprace');
+    const b = otp('otprace');
+    for (let round = 0; round < 5; round++) {
+      await a.set(email, '246810', 5 * MIN);
+      const results = await Promise.all([a.consume(email, '246810'), b.consume(email, '246810'), a.consume(email, '246810')]);
+      expect(results.filter((r) => r === 'OK')).toHaveLength(1);
+    }
+  });
+
+  it('wrong guesses on one code add up across instances and void it', async () => {
     const email = `otp-lock-${sfx}@example.test`;
     const a = otp('otplock');
     const b = otp('otplock');
-    await a.reserveSend(email);
     await a.set(email, '654321', 5 * MIN);
-    for (let i = 0; i < OTP_MAX_ATTEMPTS - 1; i++) expect(await (i % 2 ? a : b).check(email, '000000')).toBe('MISMATCH');
-    expect(await b.check(email, '000000')).toBe('LOCKED');
-    expect(await a.check(email, '654321')).toBe('LOCKED');
-    expect(await b.reserveSend(email)).toBe('RATE_LIMITED');
+    for (let i = 0; i < OTP_MAX_ATTEMPTS - 1; i++) expect(await (i % 2 ? a : b).consume(email, '000000')).toBe('MISMATCH');
+    expect(await b.consume(email, '000000')).toBe('LOCKED');
+    expect(await a.consume(email, '654321')).toBe('MISSING');
+    expect(await b.reserveSend(email, '203.0.113.2')).toBe('OK'); // sending is never blocked by guesses
   });
 
-  it('send limits are shared between instances', async () => {
+  it('the guess budget is shared between instances and survives a restart', async () => {
+    const email = `otp-budget-${sfx}@example.test`;
+    const a = otp('otpbudget');
+    for (let i = 0; i < OTP_GUESS_BURST; i++) {
+      await a.set(email, '135790', 5 * MIN);
+      await a.consume(email, '000000');
+    }
+    const b = otp('otpbudget');
+    await b.set(email, '135790', 5 * MIN);
+    expect(await b.consume(email, '135790')).toBe('LIMITED');
+  });
+
+  it('send limits per email and IP are shared between instances', async () => {
     const email = `otp-send-${sfx}@example.test`;
     const a = otp('otpsend');
     const b = otp('otpsend');
-    expect(await a.reserveSend(email)).toBe('OK');
-    expect(await b.reserveSend(email)).toBe('OK');
-    expect(await a.reserveSend(email)).toBe('OK');
-    expect(await b.reserveSend(email)).toBe('RATE_LIMITED');
+    expect(await a.reserveSend(email, '203.0.113.3')).toBe('OK');
+    expect(await b.reserveSend(email, '203.0.113.3')).toBe('OK');
+    expect(await a.reserveSend(email, '203.0.113.3')).toBe('OK');
+    expect(await b.reserveSend(email, '203.0.113.3')).toBe('RATE_LIMITED');
+    expect(await b.reserveSend(email, '198.51.100.3')).toBe('OK'); // the owner elsewhere is not blocked
   });
 });
 
