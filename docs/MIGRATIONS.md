@@ -77,12 +77,33 @@ that needs it; the hook applies it before the new code serves traffic.
 - App: roll back the EB version (infra `docs/runbooks.md`,
   `update-environment --version-label <label>`). Additive migrations are
   ignored by the older code.
-- Migrations are forward-only. There is no automatic down-migration. A failed
-  migration runs in one transaction (20261030 has its own) so it leaves the
-  schema unchanged, and the failed hook leaves the old version serving.
+- Migrations are forward-only. There is no automatic down-migration. Prisma does
+  **not** wrap a migration file in one transaction (only 20261030 has its own
+  BEGIN/COMMIT): statements that ran before a failure stay applied. That is why
+  every statement here must be guarded (`IF NOT EXISTS`, `DO` blocks), so a
+  re-run after a partial failure is safe. The failed hook leaves the old version serving.
 - Data loss or a bad migration: restore the pre-change snapshot to a **new**
   instance and cut over, only with the owner.
 - A failing hook blocks all deploys until fixed or disabled (kill switch above).
+- After a failed migration, Prisma records it as failed and every later
+  `migrate deploy` stops with **P3009**. Recovery (owner, from the laptop, with
+  `DATABASE_URL` set as in the baseline steps):
+  1. Take a snapshot first, as in step 1 of the baseline above (Operations
+     workflow, task `snapshot-database`, account 483591406664).
+  2. `npx prisma migrate status` to see which migration failed and why.
+  3. Check by hand what the failed migration already applied (`\d "Table"` in
+     psql, or a `SELECT` on `information_schema.columns` / `pg_indexes`). Only `IF NOT EXISTS` / guarded statements are safe
+     to run twice; an unguarded statement that already ran will fail again.
+  4. Fix the cause:
+     - Transient (lock timeout, connection drop): no file change; retry off-hours.
+     - Bad statement: fix **the failed migration's own file** in a PR (it was
+       never applied, so this is allowed). A fix in a new migration never runs,
+       because Prisma retries the failed one first and stops again.
+  5. `npx prisma migrate resolve --rolled-back <migration_name>`. This only
+     edits the `_prisma_migrations` table; it does not undo any schema change.
+  6. Redeploy (re-run the backend deploy workflow, or merge the fix). The hook
+     applies the migration again. If it fails again, repeat from step 2
+     (another `--rolled-back` is needed each time).
 
 ## Erasure from AdminModerationLog
 
