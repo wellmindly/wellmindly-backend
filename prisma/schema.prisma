@@ -523,8 +523,16 @@ model Notification {
   type               String
   read               Boolean          @default(false)
   createdAt          DateTime         @default(now())
+  // Push delivery (services/pushSender.ts). dedupeKey makes a send happen at most once per user;
+  // pushStatus says what happened (SENT, NO_DEVICE, FAILED, NOT_CONFIGURED, SKIPPED_*); pushedAt is
+  // set only when at least one device accepted it, and is what the daily cap counts.
+  dedupeKey          String?
+  pushStatus         String?
+  pushedAt           DateTime?
 
+  @@unique([userId, dedupeKey])
   @@index([userId, read])
+  @@index([userId, pushedAt])
 }
 
 enum DevicePlatform {

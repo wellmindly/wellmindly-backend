@@ -17,6 +17,7 @@ vi.mock('../utils/mailer', () => ({
 
 vi.mock('../lib/prisma', () => ({
   default: {
+    deviceToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     user: {
       findUnique: (args: any) => mockFindUnique(args),
       update: (args: any) => mockUpdate(args),
