@@ -3,11 +3,15 @@ import { queueEmail } from './emailQueue';
 import { escapeHtml } from './escapeHtml';
 import { buildJitsiMeetingLink } from './jitsi';
 import { formatEmailTime } from '../lib/emailTime';
+import { pushSessionToStudent, sessionDedupeKey } from '../services/sessionPushes';
 
 const TICK_MS = 5 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
 /** Each reminder fires once, for sessions whose startTime is `offsetMs` ahead of the tick window. */
+/** The feedback ask is pushed this long after a session ends (BACKLOG N-03). */
+export const FEEDBACK_ASK_DELAY_MS = 60 * MINUTE_MS;
+
 const REMINDERS = [
   { kind: '24h', text: '24 hours', offsetMs: 24 * 60 * MINUTE_MS },
   { kind: '1h', text: '1 hour', offsetMs: 60 * MINUTE_MS },
@@ -108,9 +112,43 @@ export function createReminderRunner() {
           } catch (err) {
             console.error('[ReminderScheduler Error]: could not claim a reminder', err);
           }
-          if (claimed) sendSessionReminder(session, r.text);
+          if (claimed) {
+            sendSessionReminder(session, r.text);
+            // After the emails are queued; one student at a time and never throws.
+            if (r.kind === '1h' || r.kind === '10m') {
+              await pushSessionToStudent(
+                session.studentId,
+                r.kind === '1h' ? 'session_1h' : 'session_10m',
+                sessionDedupeKey.reminder(r.kind, session.id, session.startTime),
+                now
+              );
+            }
+          }
         }
       }
+    }
+
+    // Feedback ask, one hour after the session ended. Sessions that were cancelled, missed or
+    // expired, deleted ones and those already rated are skipped. The dedupeKey (a unique row in
+    // Notification) is the claim, so overlapping windows or a second instance never ask twice.
+    try {
+      const ended = await prisma.counselorSession.findMany({
+        where: {
+          status: { in: ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'] },
+          deletedAt: null,
+          studentFeedback: { is: null },
+          endTime: {
+            gte: new Date(from.getTime() - FEEDBACK_ASK_DELAY_MS),
+            lt: new Date(now.getTime() - FEEDBACK_ASK_DELAY_MS),
+          },
+        },
+        select: { id: true, studentId: true },
+      });
+      for (const s of ended) {
+        await pushSessionToStudent(s.studentId, 'session_feedback', sessionDedupeKey.feedback(s.id), now);
+      }
+    } catch (err: any) {
+      console.error('[ReminderScheduler Error]: feedback ask', err?.code || err?.name);
     }
   }
 
@@ -205,7 +243,9 @@ function sendSessionReminder(session: any, windowText: string): void {
     `,
   });
 
-  // 3. Create In-App Notification record for student
+  // 3. In-app record for the student. The 1 h and 10 min reminders get theirs from the push
+  // (sendPush writes the Notification row), so only the 24 h one is written here.
+  if (windowText !== '24 hours') return;
   prisma.notification
     .create({
       data: {

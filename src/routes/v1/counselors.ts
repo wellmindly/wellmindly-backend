@@ -8,6 +8,7 @@ import prisma from '../../lib/prisma';
 import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
 import { signToken, passwordFingerprint } from '../../lib/jwt';
 import { clearAuthStateCache, keepSessionAfterPasswordChange } from '../../lib/authState';
+import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
 import {
   loginFailures,
   counselorResetRequests,
@@ -1346,6 +1347,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
   });
 
   if (status === 'CANCELLED_BY_COUNSELOR') {
+    void pushSessionToStudent(session.studentId, 'session_changed', sessionDedupeKey.cancelled(session.id));
     const formattedTime = formatEmailTime(session.startTime, session.student.timezone);
     queueEmail({
       to: session.student.email,
