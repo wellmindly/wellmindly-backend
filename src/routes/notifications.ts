@@ -185,6 +185,12 @@ router.get('/preferences', ...signedIn, async (req: Request, res: Response) => {
   }
 });
 
+/** Postgres 23514 (check_violation), however this Prisma version wraps the driver error. */
+const isCheckViolation = (e: any): boolean =>
+  e?.code === 'P2004' ||
+  e?.cause?.originalCode === '23514' ||
+  e?.meta?.driverAdapterError?.cause?.originalCode === '23514';
+
 const QUIET_HOURS_EQUAL = { field: 'quietHoursEnd', message: 'Quiet hours must start and end at different times' };
 
 /** PATCH /api/notifications/preferences  { any subset of the settings } */
@@ -223,7 +229,7 @@ router.patch('/preferences', ...signedIn, writeLimiter, async (req: Request, res
     }
     // Backstop for the check above: a concurrent PATCH can change the other end between our read and
     // write; the NotificationPreference_quiet_hours_differ CHECK constraint refuses the equal pair.
-    if (e?.code === 'P2004' || e?.cause?.originalCode === '23514') {
+    if (isCheckViolation(e)) {
       res.status(400).json({ error: 'Invalid request', details: [QUIET_HOURS_EQUAL] });
       return;
     }

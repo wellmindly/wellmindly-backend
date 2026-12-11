@@ -358,4 +358,21 @@ describe('review follow-ups from #82', () => {
     const row = await prisma.notificationPreference.findUnique({ where: { userId: u.id } });
     expect(row!.quietHoursStart).not.toBe(row!.quietHoursEnd);
   });
+
+  it('a CHECK violation after a stale read is answered 400, not 500', async () => {
+    const u = await mkUser('qh2');
+    await prisma.notificationPreference.create({ data: { userId: u.id, quietHoursStart: '21:00', quietHoursEnd: '07:00' } });
+    const auth = { Authorization: `Bearer ${signToken({ sub: u.id, email: u.email, role: 'STUDENT', universityId: null } as any)}` };
+    // Simulate the race: the route's read sees no row (defaults 22:00-08:00), so its own check passes.
+    const spy = vi.spyOn(prisma.notificationPreference, 'findUnique').mockResolvedValueOnce(null);
+    try {
+      const res = await request(app).patch('/api/notifications/preferences').set(auth).send({ quietHoursEnd: '21:00' });
+      expect(res.status).toBe(400);
+      expect(res.body.details[0].field).toBe('quietHoursEnd');
+    } finally {
+      spy.mockRestore();
+    }
+    const row = await prisma.notificationPreference.findUnique({ where: { userId: u.id } });
+    expect(row).toMatchObject({ quietHoursStart: '21:00', quietHoursEnd: '07:00' });
+  });
 });
