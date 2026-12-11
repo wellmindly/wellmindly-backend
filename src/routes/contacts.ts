@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
+import { emailEqualsExact } from '../lib/emailMatch';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { sendEmail } from '../utils/mailer';
 import { queueEmail } from '../utils/emailQueue';
@@ -1294,7 +1295,7 @@ router.post(
       const lastName = record.invitation?.lastName || nameParts.slice(1).join(' ') || 'Counselor';
       const cleanEmail = normalizeEmail(application.email);
 
-      const user = await prisma.user.findFirst({ where: { email: { equals: cleanEmail, mode: 'insensitive' } } });
+      const user = await prisma.user.findFirst({ where: { email: emailEqualsExact(cleanEmail) } });
 
       if (!user) {
         const { invitation, setupUrl, emailDelivered } = await issueCounselorInvitation(req, {

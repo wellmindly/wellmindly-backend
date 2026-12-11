@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import prisma from '../lib/prisma';
+import { equalsIgnoreCase } from '../lib/emailMatch';
 import { signToken, passwordFingerprint } from '../lib/jwt';
 import { loginFailures, emailKey, burnPasswordCheck, LOGIN_BLOCKED_MESSAGE } from '../lib/attemptLimiter';
 import { clearAuthStateCache } from '../lib/authState';
@@ -80,7 +81,7 @@ router.post('/google/callback', async (req: Request, res: Response) => {
     let university = null;
     if (domain) {
       university = await prisma.university.findFirst({
-        where: { domain: { equals: domain, mode: 'insensitive' } },
+        where: { domain: equalsIgnoreCase(domain) },
       });
     }
 
@@ -219,7 +220,7 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
       }
       const domain = emailLower.split('@')[1];
       const uni = domain
-        ? await prisma.university.findFirst({ where: { domain: { equals: domain, mode: 'insensitive' } } })
+        ? await prisma.university.findFirst({ where: { domain: equalsIgnoreCase(domain) } })
         : null;
       try {
         user = await prisma.user.create({

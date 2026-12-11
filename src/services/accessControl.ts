@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import prisma from '../lib/prisma';
+import { equalsIgnoreCase } from '../lib/emailMatch';
 
 export interface AllowedDomainItem {
   id: string;
@@ -514,7 +515,7 @@ export async function isStudentEligible(rawEmail: string): Promise<EligibilityRe
   try {
     const uni = await prisma.university.findFirst({
       where: {
-        domain: { equals: emailDomain, mode: 'insensitive' },
+        domain: equalsIgnoreCase(emailDomain),
         verified: true,
       },
     });

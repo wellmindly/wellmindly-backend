@@ -27,6 +27,7 @@ import { formatEmailTime } from '../../lib/emailTime';
 import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
+import { emailEqualsExact } from '../../lib/emailMatch';
 
 export function normalizeAvatarUrl(url?: string | null): string | null {
   if (!url) return null;
@@ -150,7 +151,7 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
   // approved application). Creating a second user used to fail with a unique-constraint
   // 500 and left the invitation open, so the counselor stayed listed as "invited".
   const existingUser = await prisma.user.findFirst({
-    where: { email: { equals: invitation.email, mode: 'insensitive' } },
+    where: { email: emailEqualsExact(invitation.email) },
     include: { counselorProfile: { select: { id: true } } },
   });
   if (existingUser) {
