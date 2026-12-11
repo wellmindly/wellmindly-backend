@@ -114,9 +114,14 @@ describe('GET /api/admin/students?search=', () => {
     const inj = await get(`/api/admin/students?search=${encodeURIComponent("' OR 1=1 --")}`);
     expect(inj.status).toBe(200);
     expect(inj.body.total).toBe(0);
+    // A blank search is no filter. Comparing it with an unfiltered total raced
+    // other test files adding and removing students; instead check it still returns
+    // this file's students, which a literal "  " match would not.
     const blank = await get('/api/admin/students?search=%20%20');
-    const none = await get('/api/admin/students');
-    expect(blank.body.total).toBe(none.body.total);
+    expect(blank.status).toBe(200);
+    const ids = (blank.body.students as { id: string }[]).map((s) => s.id);
+    for (const id of userIds.slice(0, 2)) expect(ids).toContain(id);
+    expect(blank.body.total).toBeGreaterThanOrEqual(2);
   });
 
   it('keeps auth unchanged', async () => {

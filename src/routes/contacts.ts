@@ -717,7 +717,9 @@ router.get('/coaches', async (_req: Request, res: Response) => {
       orderBy: { createdAt: 'asc' },
     });
 
-    const formatted = counselors.map((c) => {
+    // A counselor deleted between the profile and user queries has user null:
+    // skip it rather than answer the public page with a 500.
+    const formatted = counselors.filter((c) => c.user != null).map((c) => {
       const name = `${c.user.firstName} ${c.user.lastName}`;
       const init = `${c.user.firstName?.[0] || ''}${c.user.lastName?.[0] || ''}`.toUpperCase() || 'WC';
       const ratings = c.receivedFeedback?.map((f) => f.rating) || [];
@@ -1082,12 +1084,17 @@ router.get(
       await ensureContactRequestSchema();
       const now = new Date();
       const base = buildGeneralContactsWhere('newsletter', '');
-      const [total, ...audienceCounts] = await Promise.all([
-        prisma.contactRequest.count({ where: base }),
-        ...NEWSLETTER_AUDIENCES.map((a) =>
-          prisma.contactRequest.count({ where: { AND: [base, audienceWhere(a, now)] } })
-        ),
-      ]);
+      // One snapshot, so the audience counts always add up to the total even
+      // while signups arrive (five separate counts could straddle a new row).
+      const [total, ...audienceCounts] = await prisma.$transaction(
+        [
+          prisma.contactRequest.count({ where: base }),
+          ...NEWSLETTER_AUDIENCES.map((a) =>
+            prisma.contactRequest.count({ where: { AND: [base, audienceWhere(a, now)] } })
+          ),
+        ],
+        { isolationLevel: 'RepeatableRead' }
+      );
       const counts = Object.fromEntries(NEWSLETTER_AUDIENCES.map((a, i) => [a, audienceCounts[i]]));
       res.status(200).json({ total, counts });
     } catch (error) {

@@ -1,8 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
 import app from '../app';
 import prisma from '../lib/prisma';
 import { signToken } from '../lib/jwt';
+
+const createdUserIds: string[] = [];
+
+afterAll(async () => {
+  await prisma.quizResult.deleteMany({ where: { userId: { in: createdUserIds } } });
+  await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+});
 
 describe('Quizzes and Health API Routes', () => {
   describe('GET /health', () => {
@@ -31,11 +38,13 @@ describe('Quizzes and Health API Routes', () => {
 
   describe('POST /api/quizzes/submit (Authenticated Sanity Test)', () => {
     it('check-ins return band-safe feedback: no AI headline, at most one AI line', async () => {
-      const student = await prisma.user.findFirst({
-        where: { role: 'STUDENT' }
+      // Its own student: borrowing whichever STUDENT row comes first picked up rows
+      // that other test files create and delete in parallel, and wrote a result
+      // into rows those files count.
+      const student = await prisma.user.create({
+        data: { email: `quiz-sanity.${Date.now()}.${Math.random().toString(36).slice(2)}@example.test`, firstName: 'QA', lastName: 'Quiz', role: 'STUDENT' },
       });
-      expect(student).not.toBeNull();
-      if (!student) return;
+      createdUserIds.push(student.id);
 
       const token = signToken({
         sub: student.id,
@@ -60,8 +69,7 @@ describe('Quizzes and Health API Routes', () => {
           answers: { scores: { 'Good spirits': 50, Calm: 25, Energy: 25, Rested: 25, Engaged: 25, Connection: 0 } }
         });
 
-      // 200 when the same payload was saved in the last 2 minutes (retry dedupe).
-      expect([200, 201]).toContain(res.status);
+      expect(res.status).toBe(201);
       expect(res.body.classification).toBe('A heavy stretch');
       expect(res.body.aiFeedback).not.toBeNull();
       expect(res.body.aiFeedback.bandSafe).toBe(true);

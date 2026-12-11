@@ -30,9 +30,12 @@ describe('Counselor Applications: remove and act on any row', () => {
     );
   };
 
+  // Strictly increasing createdAt: rows created in the same millisecond tied, and
+  // "newest" (createdAt desc) then picked either one.
+  let applied = 0;
   const apply = (email: string, name = 'Dup Licate') =>
     prisma.counselorOnboarding.create({
-      data: { name, email, credentials: 'M.A.', experience: 'x', message: 'y' },
+      data: { name, email, credentials: 'M.A.', experience: 'x', message: 'y', createdAt: new Date(Date.now() + applied++ * 1000) },
     });
 
   afterAll(async () => {

@@ -29,6 +29,10 @@ const lockout = (name: string) => {
 };
 const MIN = 60 * 1000;
 
+// Dozens of sequential DB round trips per test: the 5 s default timed out when the
+// full suite loaded the shared database and CPU (seen once in eight full runs).
+vi.setConfig({ testTimeout: 30_000 });
+
 afterAll(async () => {
   await prisma.authThrottle.deleteMany({ where: { scope: { in: Array.from(used) } } });
 });
