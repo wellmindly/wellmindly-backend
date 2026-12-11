@@ -70,6 +70,9 @@ model User {
   notifications     Notification[]
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+
+  @@index([universityId, role])
+  @@index([role, createdAt])
 }
 
 model University {
@@ -126,6 +129,8 @@ model QuizResult {
   feedback       QuizFeedback?
 
   @@index([userId, completedAt])
+  @@index([completedAt])
+  @@index([quizId])
 }
 
 model QuizFeedback {
@@ -297,6 +302,7 @@ model TalkNote {
   @@index([roomId, status, createdAt])
   @@index([userId, createdAt])
   @@index([authorDeletedAt])
+  @@index([status, createdAt])
 }
 
 model TalkReply {
@@ -317,6 +323,7 @@ model TalkReply {
 
   @@index([noteId, status, createdAt])
   @@index([userId, createdAt])
+  @@index([status, createdAt])
 }
 
 model TalkReaction {
@@ -343,6 +350,8 @@ model TalkReport {
   createdAt DateTime   @default(now())
 
   @@index([createdAt])
+  @@index([noteId])
+  @@index([replyId])
 }
 
 model CounselorProfile {
@@ -423,6 +432,7 @@ model CounselorSession {
   @@index([counselorId, startTime])
   @@index([studentId, startTime])
   @@index([status])
+  @@index([startTime])
 }
 
 model SessionNote {
@@ -498,6 +508,8 @@ model AuditLog {
   createdAt          DateTime         @default(now())
 
   @@index([action, createdAt])
+  @@index([targetId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model Notification {
