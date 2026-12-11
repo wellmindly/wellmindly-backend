@@ -247,15 +247,20 @@ describe('admin list pagination', () => {
   it('GET /api/admin/students: no params still returns the whole list, plus paging fields', async () => {
     const res = await get('/api/admin/students');
     expect(res.status).toBe(200);
-    expect(res.body.students.length).toBe(res.body.total);
     expect(res.body.page).toBe(1);
     expect(res.body.students.some((s: any) => s.email === `${tag}-student@example.test`)).toBe(true);
+    // Length vs total on the whole table raced other files adding students; scoped
+    // to this file's rows, no paging params still means no cut.
+    const mine = await get(`/api/admin/students?search=${tag}`);
+    expect(mine.body.students.length).toBe(mine.body.total);
+    expect(mine.body.total).toBeGreaterThanOrEqual(1);
   });
 
   it('GET /api/admin/students: page and limit slice the same ordered list', async () => {
-    const all = (await get('/api/admin/students')).body.students.map((s: any) => s.id);
+    // Scoped to this file's rows: the whole list changes while other files run.
+    const all = (await get(`/api/admin/students?search=${tag}`)).body.students.map((s: any) => s.id);
     expect(all.length).toBeGreaterThanOrEqual(1);
-    const p1 = await get('/api/admin/students?limit=1&page=1');
+    const p1 = await get(`/api/admin/students?search=${tag}&limit=1&page=1`);
     expect(p1.body.students.map((s: any) => s.id)).toEqual(all.slice(0, 1));
     expect(p1.body.limit).toBe(1);
     expect(p1.body.total).toBe(all.length);

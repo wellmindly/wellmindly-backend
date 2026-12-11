@@ -34,7 +34,10 @@ router.get('/counselors', async (req: AuthenticatedRequest, res: Response) => {
     },
   });
 
-  const formatted = counselors.map((c) => {
+  // The profile rows and their users are read in separate queries: a counselor
+  // account deleted between the two comes back with user null. Skip it instead of
+  // failing the whole list with a 500.
+  const formatted = counselors.filter((c) => c.user != null).map((c) => {
     const ratings = c.receivedFeedback.map((f) => f.rating);
     const avgRating =
       ratings.length > 0
@@ -93,7 +96,8 @@ router.get('/counselors/slots', async (req: AuthenticatedRequest, res: Response)
     startDateUtc,
     endDateUtc
   );
-  const counselorSlotResults = activeCounselors.map((c) => {
+  // A counselor deleted mid-request has user null (separate queries): skip it.
+  const counselorSlotResults = activeCounselors.filter((c) => c.user != null).map((c) => {
     const slots = slotsByCounselor.get(c.id) ?? [];
     const availableSlots = slots.filter((s) => s.isAvailable);
     return {
