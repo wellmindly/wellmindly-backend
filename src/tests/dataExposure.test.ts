@@ -109,7 +109,7 @@ describe('GET /api/admin/students/:id', () => {
     const args = db.user.findFirst.mock.calls[0][0];
     expect(args.include.chatMessages).toBeUndefined();
     expect(args.include.quizResults.include.feedback).toEqual({ select: { rating: true, createdAt: true } });
-    expect(args.omit).toEqual({ passwordHash: true, googleId: true });
+    expect(args.omit).toEqual({ passwordHash: true, googleId: true, appleId: true, appleRefreshToken: true });
   });
 
   it('returns the classification label only, never raw answers or AI feedback', async () => {
