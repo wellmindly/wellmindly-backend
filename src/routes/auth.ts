@@ -804,6 +804,9 @@ export async function anonymiseCounselor(user: { id: string; email: string }, pr
       },
     }),
     prisma.notification.deleteMany({ where: { userId: user.id } }),
+    // The User row stays (anonymised), so its push registrations and switches are removed here.
+    prisma.deviceToken.deleteMany({ where: { userId: user.id } }),
+    prisma.notificationPreference.deleteMany({ where: { userId: user.id } }),
     // Free the invitation so the address can be invited or register again
     prisma.counselorInvitation.deleteMany({ where: { email: user.email } }),
     prisma.auditLog.updateMany({ where: { actorId: user.id }, data: { actorId: null } }),
@@ -877,7 +880,7 @@ async function deleteUserAndAssociatedData(userId: string) {
     data: { actorId: null },
   });
 
-  // 4. Delete user record (cascading deletes quizResults, chatMessages, dailyCheckins, talkNotes, talkReplies, talkReactions, talkReports, notifications)
+  // 4. Delete user record (cascading deletes quizResults, chatMessages, dailyCheckins, talkNotes, talkReplies, talkReactions, talkReports, notifications, deviceTokens, notificationPreference)
   const deleted = await prisma.user.delete({
     where: { id: userId },
   });

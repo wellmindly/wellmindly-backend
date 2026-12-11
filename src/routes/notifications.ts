@@ -1,0 +1,237 @@
+import { Router, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import prisma from '../lib/prisma';
+import { authenticateJWT, authorizeRoles } from '../utils/jwt';
+import { isValidTimeZone } from '../lib/localDay';
+
+/**
+ * Push notification registration and switches (mounted under /api/notifications).
+ * BACKLOG N-01: storage and endpoints only. Nothing is sent from here; the sender is N-02.
+ *
+ *   PUT    /devices           register or refresh this install's push token
+ *   POST   /devices/remove    remove one token (the app calls this on logout)
+ *   DELETE /devices           remove every token of the signed-in user
+ *   GET    /preferences       read switches (defaults when never saved)
+ *   PATCH  /preferences       change some switches
+ *
+ * A token belongs to one user at a time: registering it from another account moves it.
+ * Tokens and preferences go with the account (ON DELETE CASCADE).
+ */
+const router = Router();
+
+/** Most installs a user keeps; registering one more drops the least recently seen. */
+export const MAX_DEVICES_PER_USER = 10;
+
+export const PREFERENCE_DEFAULTS = {
+  sessionReminders: true,
+  talkReplies: true,
+  dailyCheckIn: false,
+  quizNudges: false,
+  dailyReminderTime: '20:00',
+  timezone: null as string | null,
+  quietHoursStart: '22:00',
+  quietHoursEnd: '08:00',
+};
+
+// Writes are cheap but each touches the database; cap them per user (IP as a fallback).
+const writeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => req.user?.sub || req.ip || 'unknown',
+  message: { error: 'Too many requests, please try again in a few minutes' },
+});
+
+const signedIn = [authenticateJWT, authorizeRoles('STUDENT', 'ADMIN')];
+
+// FCM registration tokens (and raw APNs hex tokens) use only these characters.
+const tokenSchema = z.string().trim().min(20).max(4096).regex(/^[A-Za-z0-9_:.\-]+$/);
+
+const registerSchema = z.strictObject({
+  token: tokenSchema,
+  platform: z.enum(['android', 'ios', 'web']),
+  appVersion: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9.+\- ()]+$/).nullable().optional(),
+});
+
+const removeSchema = z.strictObject({ token: tokenSchema });
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM');
+
+const preferencesSchema = z
+  .strictObject({
+    sessionReminders: z.boolean(),
+    talkReplies: z.boolean(),
+    dailyCheckIn: z.boolean(),
+    quizNudges: z.boolean(),
+    dailyReminderTime: hhmm,
+    timezone: z.string().refine(isValidTimeZone, 'Unknown timezone').nullable(),
+    quietHoursStart: hhmm,
+    quietHoursEnd: hhmm,
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'Send at least one setting');
+
+type PreferenceRow = typeof PREFERENCE_DEFAULTS & { updatedAt: Date | null };
+
+const toPreferencesDto = (row: Partial<PreferenceRow> | null) => ({
+  sessionReminders: row?.sessionReminders ?? PREFERENCE_DEFAULTS.sessionReminders,
+  talkReplies: row?.talkReplies ?? PREFERENCE_DEFAULTS.talkReplies,
+  dailyCheckIn: row?.dailyCheckIn ?? PREFERENCE_DEFAULTS.dailyCheckIn,
+  quizNudges: row?.quizNudges ?? PREFERENCE_DEFAULTS.quizNudges,
+  dailyReminderTime: row?.dailyReminderTime ?? PREFERENCE_DEFAULTS.dailyReminderTime,
+  timezone: row?.timezone ?? PREFERENCE_DEFAULTS.timezone,
+  quietHoursStart: row?.quietHoursStart ?? PREFERENCE_DEFAULTS.quietHoursStart,
+  quietHoursEnd: row?.quietHoursEnd ?? PREFERENCE_DEFAULTS.quietHoursEnd,
+  updatedAt: row?.updatedAt ?? null,
+});
+
+const deviceSelect = { id: true, platform: true, appVersion: true, createdAt: true, lastSeenAt: true } as const;
+
+const invalid = (res: Response, error: z.ZodError) => {
+  res.status(400).json({
+    error: 'Invalid request',
+    details: error.issues.map((i) => ({ field: i.path.join('.') || null, message: i.message })),
+  });
+};
+
+/** Removes every push token of a user. Used by account deletion paths that do not delete the User row. */
+export async function removeAllDeviceTokens(userId: string): Promise<number> {
+  const { count } = await prisma.deviceToken.deleteMany({ where: { userId } });
+  return count;
+}
+
+/** PUT /api/notifications/devices  { token, platform, appVersion? } */
+router.put('/devices', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
+  const userId = req.user!.sub;
+  const body = registerSchema.safeParse(req.body ?? {});
+  if (!body.success) return invalid(res, body.error);
+  const { token, platform } = body.data;
+  const appVersion = body.data.appVersion ?? null;
+  const now = new Date();
+
+  const upsert = () =>
+    prisma.deviceToken.upsert({
+      where: { token },
+      // Same token from another account (shared phone, account switch): it now belongs to this user.
+      update: { userId, platform, appVersion, lastSeenAt: now },
+      create: { userId, token, platform, appVersion, lastSeenAt: now },
+      select: deviceSelect,
+    });
+
+  try {
+    let device;
+    try {
+      device = await upsert();
+    } catch (e: any) {
+      // Two first registrations of one token at once: the loser retries as an update.
+      if (e?.code !== 'P2002') throw e;
+      device = await upsert();
+    }
+
+    // Keep at most MAX_DEVICES_PER_USER installs, dropping the least recently seen.
+    const stale = await prisma.deviceToken.findMany({
+      where: { userId },
+      orderBy: [{ lastSeenAt: 'desc' }, { createdAt: 'desc' }],
+      skip: MAX_DEVICES_PER_USER,
+      select: { id: true },
+    });
+    if (stale.length) {
+      await prisma.deviceToken.deleteMany({ where: { id: { in: stale.map((d) => d.id) }, userId } });
+    }
+
+    res.status(200).json({ device });
+  } catch (e: any) {
+    if (e?.code === 'P2003') {
+      // Foreign key: the account behind this token no longer exists.
+      res.status(401).json({ error: 'Account is no longer active' });
+      return;
+    }
+    console.error('Device token register failed:', e?.code || (e as Error)?.message);
+    res.status(500).json({ error: 'Failed to register this device' });
+  }
+});
+
+/** POST /api/notifications/devices/remove  { token }. Only the caller's own token is removed. */
+router.post('/devices/remove', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
+  const body = removeSchema.safeParse(req.body ?? {});
+  if (!body.success) return invalid(res, body.error);
+  try {
+    const { count } = await prisma.deviceToken.deleteMany({
+      where: { token: body.data.token, userId: req.user!.sub },
+    });
+    // Same answer whether the token was unknown or someone else's: no way to probe tokens.
+    res.status(200).json({ removed: count > 0 });
+  } catch (e: any) {
+    console.error('Device token remove failed:', e?.code || (e as Error)?.message);
+    res.status(500).json({ error: 'Failed to remove this device' });
+  }
+});
+
+/** DELETE /api/notifications/devices. Removes all of the caller's tokens. */
+router.delete('/devices', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
+  try {
+    const removed = await removeAllDeviceTokens(req.user!.sub);
+    res.status(200).json({ removed });
+  } catch (e: any) {
+    console.error('Device token remove-all failed:', e?.code || (e as Error)?.message);
+    res.status(500).json({ error: 'Failed to remove devices' });
+  }
+});
+
+/** GET /api/notifications/preferences */
+router.get('/preferences', ...signedIn, async (req: Request, res: Response) => {
+  try {
+    const row = await prisma.notificationPreference.findUnique({ where: { userId: req.user!.sub } });
+    res.status(200).json({ preferences: toPreferencesDto(row) });
+  } catch (e: any) {
+    console.error('Notification preferences read failed:', e?.code || (e as Error)?.message);
+    res.status(500).json({ error: 'Failed to load notification settings' });
+  }
+});
+
+/** PATCH /api/notifications/preferences  { any subset of the settings } */
+router.patch('/preferences', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
+  const body = preferencesSchema.safeParse(req.body ?? {});
+  if (!body.success) return invalid(res, body.error);
+  const userId = req.user!.sub;
+
+  try {
+    const current = toPreferencesDto(await prisma.notificationPreference.findUnique({ where: { userId } }));
+    const start = body.data.quietHoursStart ?? current.quietHoursStart;
+    const end = body.data.quietHoursEnd ?? current.quietHoursEnd;
+    if (start === end) {
+      res.status(400).json({
+        error: 'Invalid request',
+        details: [{ field: 'quietHoursEnd', message: 'Quiet hours must start and end at different times' }],
+      });
+      return;
+    }
+
+    const upsert = () =>
+      prisma.notificationPreference.upsert({
+        where: { userId },
+        update: body.data,
+        create: { userId, ...body.data },
+      });
+    let row;
+    try {
+      row = await upsert();
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e;
+      row = await upsert();
+    }
+    res.status(200).json({ preferences: toPreferencesDto(row) });
+  } catch (e: any) {
+    if (e?.code === 'P2003') {
+      res.status(401).json({ error: 'Account is no longer active' });
+      return;
+    }
+    console.error('Notification preferences update failed:', e?.code || (e as Error)?.message);
+    res.status(500).json({ error: 'Failed to save notification settings' });
+  }
+});
+
+export default router;
