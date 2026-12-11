@@ -223,11 +223,31 @@ describe('counselor setup: no invented profile data', () => {
   it('approving an application for an existing counselor account adds no invented specializations', async () => {
     const counselor = await prisma.user.create({ data: { email: existingEmail, firstName: 'QA', lastName: 'Existing', role: 'COUNSELOR' } });
     const application = await prisma.counselorOnboarding.create({
-      data: { name: 'QA Existing', email: existingEmail, credentials: 'M.Sc.', experience: 'x', message: 'y' },
+      data: {
+        name: 'QA Existing',
+        email: existingEmail,
+        credentials: 'M.Sc.',
+        phone: '+91 98765 43210',
+        experience: 'Private note to the team about my experience',
+        message: 'Private message to the team',
+      },
     });
     const res = await request(app).post(`/api/contacts/counselor/${application.id}/approve-onboard`).set(auth);
     expect(res.status).toBe(200);
     const profile = await prisma.counselorProfile.findUnique({ where: { userId: counselor.id } });
     expect(profile?.specializations).toEqual([]);
+    // Experience and message were written to the team: never the public bio.
+    expect(profile?.bio).toBe('');
+    expect(profile?.credentials).toBe('M.Sc.');
+
+    // Nor anywhere students can read it.
+    const studentToken = signToken({ sub: 'qa-student', email: 'qa-student@example.test', role: 'STUDENT', universityId: null });
+    const list = await request(app).get('/api/v1/students/counselors').set({ Authorization: `Bearer ${studentToken}` });
+    const pub = await request(app).get('/api/contacts/coaches');
+    for (const body of [list.body, pub.body]) {
+      expect(JSON.stringify(body)).not.toContain('Private note to the team');
+      expect(JSON.stringify(body)).not.toContain('Private message to the team');
+      expect(JSON.stringify(body)).not.toContain('98765');
+    }
   });
 });

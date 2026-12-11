@@ -3,6 +3,13 @@ import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import 'dotenv/config';
+import { seedTargetAllowed } from '../src/lib/seedGuard';
+
+// Local and CI databases only: see src/lib/seedGuard.ts.
+if (!seedTargetAllowed(process.env.DATABASE_URL)) {
+  console.error('Refusing to seed: DATABASE_URL is not a local database. The seed is for local and CI databases only.');
+  process.exit(1);
+}
 
 const isLocalhost = process.env.DATABASE_URL?.includes('localhost') || process.env.DATABASE_URL?.includes('127.0.0.1');
 const connectionString = process.env.DATABASE_URL?.split('?')[0];
@@ -529,8 +536,8 @@ async function main() {
       email: 'jmalani44@gmail.com',
       password: 'CounselorPass123!',
       credentials: 'M.Sc. Clinical Psychology, Licensed Counselor',
-      specializations: ['Anxiety', 'Student Wellbeing', 'CBT', 'Stress Management'],
-      bio: 'Licensed counselor dedicated to student mental health, stress reduction, and emotional wellbeing.',
+      specializations: ['Anxiety', 'Student stress', 'CBT', 'Stress Management'],
+      bio: 'Licensed counselor who helps students handle stress, anxiety and low mood.',
       avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -539,8 +546,8 @@ async function main() {
       email: 'kritisapra@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: 'PhD Scholar in Psychology (KGMU), Masters in Psychology (Dr B.R. Ambedkar Univ)',
-      specializations: ['Adolescent Mental Health', 'Stress Management', 'Problematic Internet/Technology Use', 'Interpersonal & Adjustment Concerns', 'CBT'],
-      bio: 'Compassionate psychologist focused on emotional well-being, stress management, and personal growth for adolescents and adults. Experienced in psychological assessment and fostering resilience through a client-centered approach.',
+      specializations: ['Adolescent counseling', 'Stress Management', 'Problematic Internet/Technology Use', 'Interpersonal & Adjustment Concerns', 'CBT'],
+      bio: 'Psychologist working with adolescents and adults on stress, emotions and personal growth. Experienced in psychological assessment, with a client-centered approach that helps people cope and recover from setbacks.',
       avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -549,8 +556,8 @@ async function main() {
       email: 'shivangidadhich@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: "Dual Master's degrees in Development Studies and Psychology | Founder of 'Heal With Shivangi'",
-      specializations: ['Mindset Counseling', 'Holistic Healing', 'Mental Well-being', 'Personal Transformation', 'Access Bars'],
-      bio: 'Shivangi blends her background in psychology with a deep commitment to social change. She has collaborated with global organizations like UNICEF, UNFPA, and Oxfam on projects impacting community work. As a mindset counselor, she focuses on empowerment, fostering resilience, and guiding individuals through journeys of self-discovery.',
+      specializations: ['Mindset Counseling', 'Holistic Healing', 'Emotional health', 'Personal change', 'Access Bars'],
+      bio: 'Shivangi blends her background in psychology with a deep commitment to social change. She has collaborated with global organizations like UNICEF, UNFPA, and Oxfam on projects impacting community work. As a mindset counselor, she helps people build confidence, cope with setbacks and understand themselves better.',
       avatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -570,7 +577,7 @@ async function main() {
       password: 'Wellmindly@123',
       credentials: 'Master of Psychology (IGNOU - Pursuing), PG Diploma in Counselling Skills (TISS, Mumbai)',
       specializations: ['Anxiety & Depression', 'Stress Management', 'CBT', 'Solution-Focused Therapy', 'Narrative Therapy', 'Somatic Therapy'],
-      bio: 'Richa is a dedicated mental health professional providing individual therapy to adults. She integrates her psychological training with over a decade of corporate experience to offer a well-rounded, empathetic approach to mental well-being.',
+      bio: 'Richa is a counselor providing individual therapy to adults. She combines her psychological training with over a decade of corporate experience to offer a practical, empathetic approach to how people are feeling.',
       avatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -579,8 +586,8 @@ async function main() {
       email: 'varishanigar@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: 'M.A. Psychology (University of Lucknow - Pursuing), Bachelor of Education',
-      specializations: ['Psychology Mentorship', 'Mental Health Awareness', 'Empowerment Research', 'Peer Support'],
-      bio: 'Varisha is a dedicated academic and psychology professional with a strong foundation in mental health education and research. She has a proven track record of providing personalized academic support and mentorship to help students master complex psychological concepts.',
+      specializations: ['Psychology Mentorship', 'Emotional health education', 'Self-confidence research', 'Peer Support'],
+      bio: 'Varisha is a dedicated academic and psychology professional with a strong foundation in psychology education and research. She has a proven track record of providing personalized academic support and mentorship to help students master complex psychological concepts.',
       avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -589,8 +596,8 @@ async function main() {
       email: 'vinayakkatyayan@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: 'PhD Scholar in Psychology (KGMU), Clinical Research Associate',
-      specializations: ['Youth Mental Health', 'Clinical Psychology', 'Structured Recovery', 'Evidence-Based Care', 'Holistic Wellbeing'],
-      bio: 'Vinayak Katyayan is a practicing Clinical Psychologist and PhD Scholar at King George\'s Medical University (KGMU). He combines high-level clinical assessment and research with a dedicated focus on long-term emotional wellbeing and recovery for young adults.',
+      specializations: ['Youth counseling', 'Clinical Psychology', 'Structured Recovery', 'Evidence-Based Care', 'Whole-person care'],
+      bio: 'Vinayak Katyayan is a practicing Clinical Psychologist and PhD Scholar at King George\'s Medical University (KGMU). He combines high-level clinical assessment and research with a dedicated focus on long-term emotional health and recovery for young adults.',
       avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -599,8 +606,8 @@ async function main() {
       email: 'garvitasingh@wellmindly.com',
       password: 'Wellmindly@123',
       credentials: 'Ph.D. in Psychology (Pursuing), 9+ Years Experience in Psychology Education',
-      specializations: ['Youth Wellbeing', 'Adolescent Expertise', 'Resilience Building', 'Stress Management', 'Holistic Growth'],
-      bio: 'Garvita Singh is a dedicated educator with over nine years of experience teaching Psychology. Currently pursuing a Ph.D. in Psychology, she focuses on creating nurturing environments that empower youth to grow academically and personally through an approachable, student-centered style.',
+      specializations: ['Youth counseling', 'Adolescent Expertise', 'Coping skills', 'Stress Management', 'Holistic Growth'],
+      bio: 'Garvita Singh is a dedicated educator with over nine years of experience teaching Psychology. Currently pursuing a Ph.D. in Psychology, she focuses on creating supportive environments that help young people grow academically and personally through an approachable, student-centered style.',
       avatarUrl: 'https://images.unsplash.com/photo-1573497019940-1c28c88b4f3e?w=400&auto=format&fit=crop&q=80',
     },
     {
@@ -982,7 +989,7 @@ async function main() {
     // Contact requests, notifications and audit logs — the three admin tabs that
     // otherwise open on an empty table.
     const contacts = [
-      { n: 51, name: 'Priya Menon', email: 'priya.menon@example.edu', subject: 'Campus partnership', message: 'We run wellbeing services for 4,000 students and would like to understand how WellMindly reporting works.' },
+      { n: 51, name: 'Priya Menon', email: 'priya.menon@example.edu', subject: 'Campus partnership', message: 'We run student support services for 4,000 students and would like to understand how WellMindly reporting works.' },
       { n: 52, name: 'Rahul Iyer', email: 'rahul.iyer@example.com', subject: 'Counselor application', message: 'I am a licensed counselor with six years of student-facing experience and would like to join the panel.' },
     ];
     for (const c of contacts) {
