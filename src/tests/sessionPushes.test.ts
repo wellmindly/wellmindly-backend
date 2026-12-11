@@ -131,7 +131,7 @@ describe('reminder pushes on the scheduler', () => {
     await Promise.all([tickAt(a, at), tickAt(b, at)]);
     await a.check(new Date(at + 1000)); // overlapping re-run
     await b.check(new Date(at + 2000));
-    expect(await rowsFor(ids.student, sessionDedupeKey.reminder('1h', s.id, s.startTime))).toHaveLength(1);
+    expect(await rowsFor(ids.student, `session_1h:${s.id}:${s.startTime.getTime()}:`)).toHaveLength(1);
     expect(fcmSent.filter((m) => m.data.kind === 'session_1h')).toHaveLength(1);
     expect(studentEmailsQueued().length).toBe(1);
   });
@@ -152,7 +152,7 @@ describe('reminder pushes on the scheduler', () => {
     const s = await makeSession(base);
     const runner = createReminderRunner();
     await expect(tickAt(runner, base - 60 * MIN + MIN)).resolves.toBeUndefined();
-    expect(pushControl.calls.some((c) => c.dedupeKey === sessionDedupeKey.reminder('1h', s.id, s.startTime))).toBe(true);
+    expect(pushControl.calls.some((c) => c.dedupeKey.startsWith(`session_1h:${s.id}:${s.startTime.getTime()}:`))).toBe(true);
     expect(queued.mock.calls.filter((c) => String(c[0].subject).includes('in 1 hour')).length).toBeGreaterThanOrEqual(2); // student + counselor
     expect((await prisma.counselorSession.findUnique({ where: { id: s.id } }))?.reminder1hSentAt).toBeInstanceOf(Date);
   });
@@ -166,6 +166,15 @@ describe('reminder pushes on the scheduler', () => {
     const r2 = createReminderRunner();
     await tickAt(r2, newStart - 60 * MIN + MIN);
     expect(fcmSent.filter((m) => m.data.kind === 'session_1h')).toHaveLength(2);
+  });
+
+  it('a session moved away and back to the same time is reminded again', async () => {
+    const s = await makeSession(base);
+    await tickAt(createReminderRunner(), base - 60 * MIN + MIN);
+    // Moved away (claims reset) and back to the same start, as the reschedule route does.
+    await prisma.counselorSession.update({ where: { id: s.id }, data: { reminder1hSentAt: null } });
+    await tickAt(createReminderRunner(), base - 60 * MIN + 2 * MIN);
+    expect(await rowsFor(ids.student, `session_1h:${s.id}:${s.startTime.getTime()}:`)).toHaveLength(2);
   });
 });
 
@@ -261,8 +270,21 @@ describe('booked, cancelled and moved', () => {
       request(app).put(`/api/v1/admin/sessions/${s.id}/reschedule`).set('Authorization', `Bearer ${tok.admin}`).send({ startTime: newStart.toISOString(), endTime: new Date(newStart.getTime() + 60 * MIN).toISOString() });
     const res = await move();
     expect(res.status).toBe(200);
-    await waitRows(sessionDedupeKey.moved(s.id, newStart, counselorProfileId));
+    await waitRows(`session_changed:${s.id}:moved:${newStart.getTime()}:${counselorProfileId}:`);
     expect(studentEmailsQueued().length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('moving A -> B -> A pushes each move (no false duplicate)', async () => {
+    const s = await makeSession(base);
+    const a = new Date(base + 30 * 60 * MIN);
+    const b = new Date(base + 34 * 60 * MIN);
+    const move = (to: Date) =>
+      request(app).put(`/api/v1/admin/sessions/${s.id}/reschedule`).set('Authorization', `Bearer ${tok.admin}`).send({ startTime: to.toISOString(), endTime: new Date(to.getTime() + 60 * MIN).toISOString() });
+    for (const to of [a, b, a]) {
+      expect((await move(to)).status).toBe(200);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    await waitRows(`session_changed:${s.id}:moved:`, 3);
   });
 
   it('counselor account deletion pushes each affected student, one at a time', async () => {
@@ -290,7 +312,7 @@ describe('recipients and configuration', () => {
     const s = await makeSession(base);
     const runner = createReminderRunner();
     await tickAt(runner, base - 10 * MIN + MIN);
-    const rows = await rowsFor(ids.student, sessionDedupeKey.reminder('10m', s.id, s.startTime));
+    const rows = await rowsFor(ids.student, `session_10m:${s.id}:${s.startTime.getTime()}:`);
     expect(rows).toHaveLength(1);
     expect(rows[0].pushStatus).toBe('NOT_CONFIGURED');
     expect(fcmSent).toHaveLength(0);

@@ -39,6 +39,7 @@ import {
 } from '../services/accessControl';
 import adminSharedRouter from './adminShared';
 import { appendModerationLog } from '../services/adminSharedState';
+import { pushTalkReply } from '../services/talkPushes';
 
 const router = Router();
 
@@ -909,12 +910,15 @@ router.post(
         }
       } else if (type === 'reply') {
         if (action === 'APPROVE') {
+          const before = await prisma.talkReply.findUnique({ where: { id }, select: { status: true } });
           const update = prisma.talkReply.update({
             where: { id },
             data: { status: TalkStatus.APPROVED, moderationReason: null }
           });
           if (crisisAudit) await prisma.$transaction([update, crisisAudit]);
           else await update;
+          // A held reply that just went up notifies the note's author; never a crisis-flagged one.
+          if (before && before.status !== TalkStatus.APPROVED && !crisisAudit) void pushTalkReply(id);
         } else if (action === 'REJECT') {
           await prisma.talkReply.update({
             where: { id },

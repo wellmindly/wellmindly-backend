@@ -14,21 +14,41 @@ import { sendPush, type PushKind } from './pushSender';
 export const sessionDedupeKey = {
   booked: (sessionId: string) => `session_booked:${sessionId}`,
   cancelled: (sessionId: string) => `session_changed:${sessionId}:cancelled`,
-  moved: (sessionId: string, newStart: Date, counselorId: string) =>
-    `session_changed:${sessionId}:moved:${newStart.getTime()}:${counselorId}`,
-  reminder: (kind: '1h' | '10m', sessionId: string, start: Date) => `session_${kind}:${sessionId}:${start.getTime()}`,
+  // updatedAt makes each move its own event, so moving A -> B -> A pushes twice.
+  moved: (sessionId: string, newStart: Date, counselorId: string, updatedAt: Date) =>
+    `session_changed:${sessionId}:moved:${newStart.getTime()}:${counselorId}:${updatedAt.getTime()}`,
+  // claimedAt (the scheduler tick that won the reminder claim) keeps a reminder re-armed by a move
+  // distinct even when the session comes back to the same start time.
+  reminder: (kind: '1h' | '10m', sessionId: string, start: Date, claimedAt: Date) =>
+    `session_${kind}:${sessionId}:${start.getTime()}:${claimedAt.getTime()}`,
   feedback: (sessionId: string) => `session_feedback:${sessionId}`,
 };
 
-/** Push one session event to one student. Never throws. `now` lets the scheduler use its tick time. */
-export async function pushSessionToStudent(studentId: string, kind: PushKind, dedupeKey: string, now?: Date): Promise<void> {
+/**
+ * Push to one student (students only; deleted accounts skipped). Never throws. `now` lets the
+ * scheduler use its tick time; `minIntervalMs` batches (see sendPush). Returns the push status,
+ * or null when nothing was attempted or it failed.
+ */
+export async function pushToStudent(
+  studentId: string,
+  kind: PushKind,
+  dedupeKey: string,
+  now?: Date,
+  minIntervalMs?: number
+): Promise<string | null> {
   try {
     const user = await prisma.user.findUnique({ where: { id: studentId }, select: { role: true, deletedAt: true } });
-    if (!user || user.deletedAt || user.role !== 'STUDENT') return;
-    await sendPush({ userId: studentId, kind, dedupeKey, now });
+    if (!user || user.deletedAt || user.role !== 'STUDENT') return null;
+    return (await sendPush({ userId: studentId, kind, dedupeKey, now, minIntervalMs })).status;
   } catch (e: any) {
     console.error(`push ${kind} failed:`, e?.code || e?.name);
+    return null;
   }
+}
+
+/** Push one session event to one student. Never throws. */
+export async function pushSessionToStudent(studentId: string, kind: PushKind, dedupeKey: string, now?: Date): Promise<void> {
+  await pushToStudent(studentId, kind, dedupeKey, now);
 }
 
 /** Push to several students one at a time (e.g. every booking of a deleted counselor). Never throws. */

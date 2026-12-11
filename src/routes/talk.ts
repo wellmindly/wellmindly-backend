@@ -4,6 +4,7 @@ import { evaluateContentSafety } from '../utils/ai';
 import { detectCrisis } from '../lib/crisisDetection';
 import { containsProfanity } from '../lib/profanity';
 import prisma from '../lib/prisma';
+import { pushTalkReply } from '../services/talkPushes';
 import { equalsIgnoreCase } from '../lib/emailMatch';
 import { TalkStatus, ReactionType } from '../generated/prisma/enums';
 import { notifyAutoCrisisFlag, notifyUnsavedCrisis, notifyProfileCrisis } from '../services/talkEscalation';
@@ -862,6 +863,8 @@ router.post('/notes/:noteId/replies', authenticateJWT, async (req: Request, res:
     }
 
     if (moderation.isCrisis) void notifyAutoCrisisFlag({ entity: 'TalkReply', postId: reply.id, flaggedAt: reply.createdAt });
+    // Published straight away: tell the note's author (batched, never for crisis threads, never throws).
+    else if (reply.status === TalkStatus.APPROVED) void pushTalkReply(reply.id);
 
     const shapedReply = {
       id: reply.id,
@@ -1270,11 +1273,17 @@ router.post(
       }
 
       const status = action === 'approve' ? TalkStatus.APPROVED : TalkStatus.REJECTED;
+      const wasPublished = type === 'reply' && action === 'approve'
+        ? (await prisma.talkReply.findUnique({ where: { id }, select: { status: true } }))?.status === TalkStatus.APPROVED
+        : true;
       const update = type === 'note'
         ? prisma.talkNote.update({ where: { id }, data: { status, isReported: false } })
         : prisma.talkReply.update({ where: { id }, data: { status } });
       if (audit) await prisma.$transaction([update, audit]);
       else await update;
+      // A held reply that just went up notifies the note's author. Crisis-flagged replies (audit set)
+      // never do; pushTalkReply re-checks every rule anyway.
+      if (!wasPublished && !audit) void pushTalkReply(id);
 
       res.status(200).json({ success: true });
     } catch (err) {

@@ -61,7 +61,8 @@ export type PushStatus =
   | 'FAILED'
   | 'SKIPPED_PREFERENCE'
   | 'SKIPPED_QUIET_HOURS'
-  | 'SKIPPED_DAILY_CAP';
+  | 'SKIPPED_DAILY_CAP'
+  | 'BATCHED';
 
 export interface SendPushInput {
   userId: string;
@@ -69,6 +70,12 @@ export interface SendPushInput {
   /** Stable id of this event, e.g. `session_1h:<sessionId>`. 1-200 characters. */
   dedupeKey: string;
   now?: Date;
+  /**
+   * Batching: when a notification of the same kind was recorded for this user within this many
+   * milliseconds, return BATCHED and write nothing (e.g. TalkMindly replies, one per hour).
+   * Checked under the same per-user lock as the cap, so concurrent calls cannot both pass.
+   */
+  minIntervalMs?: number;
 }
 
 export interface SendPushResult {
@@ -145,6 +152,13 @@ export async function sendPush(input: SendPushInput): Promise<SendPushResult> {
       select: { id: true },
     });
     if (existing) return { status: 'DUPLICATE' as PushStatus, id: existing.id };
+    if (input.minIntervalMs && input.minIntervalMs > 0) {
+      const recent = await tx.notification.findFirst({
+        where: { userId, type: kind, createdAt: { gt: new Date(now.getTime() - input.minIntervalMs) } },
+        select: { id: true },
+      });
+      if (recent) return { status: 'BATCHED' as PushStatus, id: recent.id };
+    }
 
     let status: PushStatus | 'SENDING' = 'SENDING';
     if (!pref[template.group]) status = 'SKIPPED_PREFERENCE';
@@ -165,6 +179,7 @@ export async function sendPush(input: SendPushInput): Promise<SendPushResult> {
         title: template.title,
         message: template.body,
         dedupeKey,
+        createdAt: now,
         pushStatus: status,
         // Reserve the slot now so a concurrent send sees it; released below if nothing is delivered.
         pushedAt: status === 'SENDING' ? now : null,
