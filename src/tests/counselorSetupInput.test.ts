@@ -61,7 +61,11 @@ describe('counselor setup: no invented profile data', () => {
   const blankEmail = `setup.blank.${stamp}@example.test`;
   const existingEmail = `setup.existing.${stamp}@example.test`;
   const adminEmail = `setup-admin.${stamp}@example.test`;
-  const emails = [appliedEmail, directEmail, blankEmail, existingEmail];
+  const underscoreEmail = `qa_u.${stamp}@example.test`;
+  const percentEmail = `qa%p.${stamp}@example.test`;
+  const longEmail = `setup.long.${stamp}@example.test`;
+  const nearMisses = [`qaxu.${stamp}@example.test`, `qa%p.${stamp}@examplextest`, `qazzp.${stamp}@example.test`, `qa_p.${stamp}@example.test`];
+  const emails = [appliedEmail, directEmail, blankEmail, existingEmail, underscoreEmail, percentEmail, longEmail, ...nearMisses];
   const auth: Record<string, string> = {};
   const future = () => new Date(Date.now() + 86_400_000);
 
@@ -109,6 +113,41 @@ describe('counselor setup: no invented profile data', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.credentials).toBeNull();
     expect(Object.keys(res.body.data).sort()).toEqual(['credentials', 'email', 'firstName', 'lastName']);
+  });
+
+  it('verify-invite matches the application email exactly: _ and % are not wildcards', async () => {
+    // Near misses an ILIKE pattern would have matched, newer than the real rows.
+    for (const email of nearMisses) {
+      await prisma.counselorOnboarding.create({
+        data: { name: 'QA Other', email, credentials: `Other applicant ${email}`, experience: 'x', message: 'y' },
+      });
+    }
+    // An invite with a wildcard character and no application of its own.
+    await invite(underscoreEmail, `t-${stamp}-underscore`);
+    const u = await request(app).post('/api/v1/counselors/verify-invite').send({ token: `t-${stamp}-underscore` });
+    expect(u.status).toBe(200);
+    expect(u.body.data.credentials).toBeNull();
+
+    // With its own (older) application, that one is returned, not a near miss.
+    await prisma.counselorOnboarding.create({
+      data: { name: 'QA Percent', email: percentEmail.toUpperCase(), credentials: 'Own credentials', experience: 'x', message: 'y', createdAt: new Date(Date.now() - 3_600_000) },
+    });
+    await invite(percentEmail, `t-${stamp}-percent`);
+    const p = await request(app).post('/api/v1/counselors/verify-invite').send({ token: `t-${stamp}-percent` });
+    expect(p.status).toBe(200);
+    expect(p.body.data.credentials).toBe('Own credentials');
+  });
+
+  it('a prefilled credential at the application limit (1000) is accepted by setup', async () => {
+    const long = 'C'.repeat(1000);
+    await prisma.counselorOnboarding.create({ data: { name: 'QA Long', email: longEmail, credentials: long, experience: 'x', message: 'y' } });
+    await invite(longEmail, `t-${stamp}-long`);
+    const verify = await request(app).post('/api/v1/counselors/verify-invite').send({ token: `t-${stamp}-long` });
+    expect(verify.body.data.credentials).toBe(long);
+    const setup = await request(app)
+      .post('/api/v1/counselors/setup-profile')
+      .send({ token: `t-${stamp}-long`, password: 'SetupPass123!', credentials: verify.body.data.credentials });
+    expect(setup.status).toBe(201);
   });
 
   it('setup-profile rejects whitespace-only credentials and bad specializations without using the invite', async () => {

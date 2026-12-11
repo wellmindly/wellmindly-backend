@@ -4,9 +4,12 @@
  * list is an empty list, and the apps show no tags for it.
  */
 
-export const MAX_SPECIALIZATIONS = 20;
-export const MAX_SPECIALIZATION_LENGTH = 80;
-export const MAX_CREDENTIALS_LENGTH = 300;
+// Loose on purpose: only clearly abusive input is refused, so no profile saved
+// before these checks existed is locked out of saving again. Credentials match the
+// public application form's limit (contacts.ts), which is what verify-invite prefills.
+export const MAX_SPECIALIZATIONS = 50;
+export const MAX_SPECIALIZATION_LENGTH = 200;
+export const MAX_CREDENTIALS_LENGTH = 1000;
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; message: string };
 

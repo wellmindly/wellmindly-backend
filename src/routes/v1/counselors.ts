@@ -28,7 +28,7 @@ import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
 import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
-import { normalizeEmail } from '../../services/counselorPipeline';
+import { emailEqualsExact } from '../../lib/emailMatch';
 
 export function normalizeAvatarUrl(url?: string | null): string | null {
   if (!url) return null;
@@ -72,7 +72,8 @@ router.post('/verify-invite', async (req: Request, res: Response) => {
   // email (what the admin saw and approved in Counselor Applications), or null for a
   // direct invite. The invitation row itself stores no credentials.
   const application = await prisma.counselorOnboarding.findFirst({
-    where: { email: { equals: normalizeEmail(invitation.email), mode: 'insensitive' } },
+    // Exact match: `equals` + insensitive is ILIKE, where `_`/`%` are wildcards.
+    where: { email: emailEqualsExact(invitation.email) },
     orderBy: { createdAt: 'desc' },
     select: { credentials: true },
   });
