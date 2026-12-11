@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import prisma from '../lib/prisma';
-import { canonicalEmail, emailEqualsExact, sameEmail } from '../lib/emailMatch';
+import { canonicalEmail, emailEqualsExact, equalsIgnoreCase, sameEmail } from '../lib/emailMatch';
 
 describe('emailMatch helpers', () => {
   it('canonicalises and compares', () => {
@@ -9,6 +9,7 @@ describe('emailMatch helpers', () => {
     expect(sameEmail('A_b@x.test', 'a_B@X.test ')).toBe(true);
     expect(sameEmail('a_b@x.test', 'axb@x.test')).toBe(false);
     expect(sameEmail(null, 'a@x.test')).toBe(false);
+    expect(equalsIgnoreCase('A_b.edu')).toEqual({ in: ['A_b.edu'], mode: 'insensitive' });
   });
 });
 

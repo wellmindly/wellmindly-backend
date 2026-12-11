@@ -19,6 +19,14 @@ export function emailEqualsExact(email: string): { in: string[]; mode: 'insensit
   return { in: [canonicalEmail(email)], mode: 'insensitive' };
 }
 
+/**
+ * Exact, case-insensitive match for any other string column (university
+ * domains, nicknames), for the same reason: never `equals` + insensitive.
+ */
+export function equalsIgnoreCase(value: string): { in: string[]; mode: 'insensitive' } {
+  return { in: [value], mode: 'insensitive' };
+}
+
 /** Same comparison in JavaScript. */
 export function sameEmail(a: string | null | undefined, b: string | null | undefined): boolean {
   if (typeof a !== 'string' || typeof b !== 'string') return false;

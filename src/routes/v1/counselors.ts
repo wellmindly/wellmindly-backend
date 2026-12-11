@@ -5,6 +5,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma';
+import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
 import { signToken, passwordFingerprint } from '../../lib/jwt';
 import { clearAuthStateCache, keepSessionAfterPasswordChange } from '../../lib/authState';
 import {
@@ -27,7 +28,6 @@ import { formatEmailTime } from '../../lib/emailTime';
 import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
-import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
 import { emailEqualsExact } from '../../lib/emailMatch';
 
 export function normalizeAvatarUrl(url?: string | null): string | null {
