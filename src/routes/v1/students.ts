@@ -11,6 +11,7 @@ import { isStudentEligible } from '../../services/accessControl';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
 import { formatEmailTime } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
+import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
 
 const router = Router();
 
@@ -163,6 +164,8 @@ router.post('/sessions/book', async (req: AuthenticatedRequest, res: Response) =
     // straight back handed every booking student the counselor's bcrypt hash,
     // email and google id. Only the fields the booking UI shows go out.
     const { counselor, student: _student, ...sessionFields } = session;
+    // Not awaited and never throws: a push problem cannot fail the booking.
+    void pushSessionToStudent(session.studentId, 'session_booked', sessionDedupeKey.booked(session.id));
     sendSuccess(
       res,
       {

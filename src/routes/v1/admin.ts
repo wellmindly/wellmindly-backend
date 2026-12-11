@@ -10,6 +10,7 @@ import { escapeHtml } from '../../utils/escapeHtml';
 import { normalizeAvatarUrl } from './counselors';
 import { parsePagination } from '../../utils/pagination';
 import { anonymiseCounselor } from '../auth';
+import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
 import { parseSearch, matchAllWords } from '../../utils/search';
 import {
   closeInvitationFor,
@@ -489,6 +490,11 @@ router.put('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respon
     `,
   });
 
+  // Only a session the student still expects (upcoming or under way) is worth a push.
+  if (['PENDING', 'CONFIRMED'].includes(session.status) && session.endTime.getTime() > Date.now()) {
+    void pushSessionToStudent(updated.studentId, 'session_changed', sessionDedupeKey.cancelled(id));
+  }
+
   logAuditEvent({
     actorId: req.user?.sub || null,
     action: 'CANCEL_SESSION_BY_ADMIN',
@@ -651,6 +657,12 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
       </div>
     `,
   });
+
+  void pushSessionToStudent(
+    updated.studentId,
+    'session_changed',
+    sessionDedupeKey.moved(id, newStart, targetCounselorId)
+  );
 
   logAuditEvent({
     actorId: req.user?.sub || null,

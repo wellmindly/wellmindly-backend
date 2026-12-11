@@ -86,14 +86,16 @@ export function classifyFcmError(status: number, body: unknown): FcmSendResult {
       };
     } | null
   )?.error;
-  const fcmCode = err?.details?.find((d) => typeof d?.errorCode === 'string')?.errorCode;
+  // A malformed body may send details as something other than an array.
+  const details = Array.isArray(err?.details) ? err.details : [];
+  const fcmCode = details.find((d) => typeof d?.errorCode === 'string')?.errorCode;
   const code = fcmCode || err?.status || `HTTP_${status}`;
   // UNREGISTERED: the app was uninstalled or the token expired.
   // INVALID_ARGUMENT is also what FCM returns for a malformed token, but equally for a bad
   // payload; pruning on the latter would wipe every user's tokens, so only prune when FCM says
   // the problem is the registration token: its message says so, or a google.rpc.BadRequest detail
   // names the field message.token.
-  const tokenField = (err?.details ?? []).some(
+  const tokenField = details.some(
     (d) => Array.isArray(d?.fieldViolations) && d.fieldViolations.some((v) => v?.field === 'message.token')
   );
   const tokenProblem = tokenField || /registration token/i.test(err?.message || '');
@@ -128,9 +130,10 @@ export function createFcmClient(config: FcmConfig, deps?: Partial<FcmDeps>): Fcm
           token: m.token,
           notification: { title: m.title, body: m.body },
           data: m.data,
-          // PRIVATE: on a secure lock screen Android shows only the app name, not the title or body.
-          // APNs has no per-message equivalent; iOS shows previews only when unlocked by default
-          // (Settings > Notifications > Show Previews: When Unlocked), and the text is neutral anyway.
+          // PRIVATE asks Android to hide the title and body on a secure lock screen, but it only takes
+          // effect when the user's lock-screen setting hides sensitive content; with "show all content"
+          // the text is still shown. APNs has no per-message equivalent (iOS follows the user's Show
+          // Previews setting). The real protection is the neutral template text in pushSender.ts.
           android: { priority: 'HIGH', notification: { channel_id: m.channelId, visibility: 'PRIVATE' } },
           apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
         },

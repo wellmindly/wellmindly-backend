@@ -6,6 +6,7 @@ import { equalsIgnoreCase } from '../lib/emailMatch';
 import { signToken, passwordFingerprint } from '../lib/jwt';
 import { loginFailures, emailKey, burnPasswordCheck, LOGIN_BLOCKED_MESSAGE } from '../lib/attemptLimiter';
 import { clearAuthStateCache } from '../lib/authState';
+import { pushSessionsToStudents, sessionDedupeKey } from '../services/sessionPushes';
 import { env } from '../config/env';
 import { sendEmail, getOtpTemplate, getAccountDeletedTemplate, getCounselorUnavailableTemplate, redactEmail } from '../utils/mailer';
 import { authenticateJWT } from '../utils/jwt';
@@ -783,7 +784,7 @@ export async function anonymiseCounselor(user: { id: string; email: string }, pr
   // student can be told afterwards.
   const affected = await prisma.counselorSession.findMany({
     where: upcomingWhere,
-    select: { id: true, startTime: true, student: { select: { email: true, firstName: true, deletedAt: true } } },
+    select: { id: true, studentId: true, startTime: true, student: { select: { email: true, firstName: true, deletedAt: true } } },
   });
   await prisma.$transaction([
     // Upcoming bookings cannot be honoured any more
@@ -831,6 +832,10 @@ export async function anonymiseCounselor(user: { id: string; email: string }, pr
   clearAuthStateCache(user.id);
   // Not awaited: a slow or failing mail provider must never hold up or undo the deletion.
   void notifyStudentsOfCancelledSessions(affected);
+  // One student at a time, never throws.
+  void pushSessionsToStudents(
+    affected.map((s) => ({ studentId: s.studentId, kind: 'session_changed' as const, dedupeKey: sessionDedupeKey.cancelled(s.id) }))
+  );
 }
 
 type CancelledSession = {
