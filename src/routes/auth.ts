@@ -284,9 +284,10 @@ const OTP_ERRORS: Record<Exclude<OtpCheck, 'OK'>, string> = {
   EXPIRED: 'Verification code has expired',
   MISMATCH: 'Incorrect verification code',
   LOCKED: 'Too many incorrect attempts. Please request a new verification code.',
+  LIMITED: 'Too many incorrect codes for this email. Please wait a few minutes and try again.',
 };
 
-const otpStore = new OtpStore();
+const otpStore = new OtpStore(undefined, 'otp');
 
 /**
  * POST /api/auth/send-otp
@@ -305,7 +306,7 @@ router.post('/send-otp', async (req: Request, res: Response) => {
 
   // Throttle per email before any account lookup so the answer is identical
   // whether or not the address is registered.
-  if (otpStore.reserveSend(emailLower) !== 'OK') {
+  if (await otpStore.reserveSend(emailLower, req.ip) !== 'OK') {
     res.status(429).json({ error: OTP_SEND_LIMITED });
     return;
   }
@@ -322,7 +323,7 @@ router.post('/send-otp', async (req: Request, res: Response) => {
 
   const code = generateOtpCode();
 
-  otpStore.set(emailLower, code, 5 * 60 * 1000);
+  await otpStore.set(emailLower, code, 5 * 60 * 1000);
 
   try {
     const delivered = await sendEmail({
@@ -367,7 +368,7 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
 
   // Per-email send throttle, applied before the lookup and to unknown
   // addresses too, so a 429 says nothing about whether an account exists.
-  if (otpStore.reserveSend(emailLower) !== 'OK') {
+  if (await otpStore.reserveSend(emailLower, req.ip) !== 'OK') {
     res.status(429).json({ error: OTP_SEND_LIMITED });
     return;
   }
@@ -385,7 +386,7 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
 
     const code = generateOtpCode();
   
-    otpStore.set(emailLower, code, 5 * 60 * 1000);
+    await otpStore.set(emailLower, code, 5 * 60 * 1000);
 
     const delivered = await sendEmail({
       to: emailLower,
@@ -426,7 +427,8 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     return;
   }
 
-  const otpResult = otpStore.check(emailLower, otp);
+  // Verified and consumed in one atomic step: a code works once, even for two requests at the same time.
+  const otpResult = await otpStore.consume(emailLower, otp);
   if (otpResult !== 'OK') {
     res.status(400).json({ error: OTP_ERRORS[otpResult] });
     return;
@@ -458,10 +460,8 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
     // Sessions opened with the old password stop working now, not at the next 30 s refresh.
     clearAuthStateCache(resetUser?.id);
-    loginFailures.clear(emailLower);
+    await loginFailures.clear(emailLower);
 
-    // Clear OTP on successful reset
-    otpStore.delete(emailLower);
 
     res.status(200).json({ message: 'Password has been reset successfully.' });
   } catch (err: any) {
@@ -489,7 +489,7 @@ router.post('/login', async (req: Request, res: Response) => {
 
     // Repeated failures for one address lock further tries for a while, whether
     // or not the address has an account, so this says nothing about who does.
-    const retryAfter = loginFailures.retryAfterSeconds(attemptKey);
+    const retryAfter = await loginFailures.retryAfterSeconds(attemptKey);
     if (retryAfter > 0) {
       res.set('Retry-After', String(retryAfter));
       res.status(429).json({ error: LOGIN_BLOCKED_MESSAGE });
@@ -505,7 +505,7 @@ router.post('/login', async (req: Request, res: Response) => {
     if (!user || !user.passwordHash) {
       // Same work as a wrong password, so the response time does not tell the two apart.
       await burnPasswordCheck(bcrypt, password);
-      loginFailures.record(attemptKey);
+      await loginFailures.recordFailure(attemptKey);
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
@@ -514,11 +514,11 @@ router.post('/login', async (req: Request, res: Response) => {
     const isValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isValid) {
-      loginFailures.record(attemptKey);
+      await loginFailures.recordFailure(attemptKey);
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
-    loginFailures.clear(attemptKey);
+    await loginFailures.clear(attemptKey);
 
     // Optional: Ensure the requested role matches their profile
     if (role && user.role !== role) {
@@ -591,7 +591,8 @@ router.post('/register', async (req: Request, res: Response) => {
   }
 
   // Validate OTP
-  const otpResult = otpStore.check(emailLower, otp);
+  // Verified and consumed in one atomic step: a code works once, even for two requests at the same time.
+  const otpResult = await otpStore.consume(emailLower, otp);
   if (otpResult !== 'OK') {
     res.status(400).json({ error: OTP_ERRORS[otpResult] });
     return;
@@ -626,8 +627,6 @@ router.post('/register', async (req: Request, res: Response) => {
       },
     });
 
-    // Clear OTP on successful signup
-    otpStore.delete(emailLower);
 
     const token = signToken({
       sub: user.id,
@@ -758,7 +757,8 @@ router.post('/waitlist', async (req: Request, res: Response) => {
   }
 });
 
-const deleteOtpStore = new OtpStore();
+// Its own scope: delete-account codes and counters are separate from sign-up and reset codes.
+const deleteOtpStore = new OtpStore(undefined, 'otp_delete');
 
 /**
  * Counselor accounts cannot be hard-deleted: sessions, session notes and
@@ -900,7 +900,7 @@ router.post('/delete-account/send-otp', async (req: Request, res: Response) => {
     }
 
     const emailLower = email.toLowerCase().trim();
-    if (deleteOtpStore.reserveSend(emailLower) !== 'OK') {
+    if (await deleteOtpStore.reserveSend(emailLower, req.ip) !== 'OK') {
       res.status(429).json({ error: OTP_SEND_LIMITED });
       return;
     }
@@ -919,7 +919,7 @@ router.post('/delete-account/send-otp', async (req: Request, res: Response) => {
 
     const code = generateOtpCode();
 
-    deleteOtpStore.set(emailLower, code, 15 * 60 * 1000);
+    await deleteOtpStore.set(emailLower, code, 15 * 60 * 1000);
 
     const delivered = await sendEmail({
       to: emailLower,
@@ -956,7 +956,8 @@ router.post('/delete-account/confirm', async (req: Request, res: Response) => {
     }
 
     const emailLower = email.toLowerCase().trim();
-    const otpResult = deleteOtpStore.check(emailLower, otp);
+    // Verified and consumed in one atomic step: a code works once, even for two requests at the same time.
+    const otpResult = await deleteOtpStore.consume(emailLower, otp);
     if (otpResult !== 'OK') {
       res.status(400).json({
         error: otpResult === 'EXPIRED'
@@ -984,8 +985,6 @@ router.post('/delete-account/confirm', async (req: Request, res: Response) => {
         console.error('Failed to send deletion confirmation email:', mailErr);
       }
     }
-
-    deleteOtpStore.delete(emailLower);
 
     res.status(200).json({
       success: true,

@@ -1,9 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const db = vi.hoisted(() => ({
-  counselorSession: { findMany: vi.fn() },
-  notification: { create: vi.fn().mockResolvedValue({}) },
-}));
+// $queryRaw stands in for the atomic claim (UPDATE ... WHERE "reminder<kind>SentAt" IS NULL
+// RETURNING): the first claim of (session, column) returns a row, later ones none.
+// The real statement is tested against Postgres in reminderClaim.test.ts.
+const db = vi.hoisted(() => {
+  const claimed = new Set<string>();
+  return {
+    claimed,
+    counselorSession: { findMany: vi.fn() },
+    notification: { create: vi.fn().mockResolvedValue({}) },
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const column = strings.join('?').match(/SET "(reminder\w+SentAt)"/)![1];
+      const key = `${String(values[1])}:${column}`;
+      if (claimed.has(key)) return [];
+      claimed.add(key);
+      return [{ id: values[1] }];
+    }),
+  };
+});
 vi.mock('../lib/prisma', () => ({ default: db }));
 const queued = vi.hoisted(() => vi.fn());
 vi.mock('../utils/emailQueue', () => ({ queueEmail: queued }));
@@ -26,6 +40,7 @@ let all: ReturnType<typeof mk>[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   resetReminderState();
+  db.claimed.clear();
   all = [];
   db.counselorSession.findMany.mockImplementation(async (args: any) =>
     all.filter((s) => s.startTime >= args.where.startTime.gte && s.startTime < args.where.startTime.lt)
@@ -44,7 +59,7 @@ describe('reminder scheduler', () => {
     expect(subjects().filter((s) => s.includes('in 10 minutes'))).toHaveLength(2);
   });
 
-  it('does not repeat when the same tick runs twice (sent-set guard)', async () => {
+  it('does not repeat when the same tick runs twice (database claim guard)', async () => {
     all = [mk('a', +T0 + 60 * MIN + 2 * MIN)];
     await run(0);
     // A buggy/overlapping query that returns the session again must not re-send.
