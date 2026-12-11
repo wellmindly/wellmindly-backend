@@ -26,69 +26,70 @@ import {
   OTP_MAX_ATTEMPTS,
   OTP_LOCK_MS,
 } from '../lib/otpStore';
+import { MemoryThrottleStore } from '../lib/authThrottleStore';
 
 describe('OtpStore', () => {
   let store: OtpStore;
   beforeEach(() => {
     vi.useFakeTimers();
-    store = new OtpStore();
+    store = new OtpStore(new MemoryThrottleStore());
   });
   afterEach(() => vi.useRealTimers());
 
-  it('allows 3 sends per 15 minutes, then limits, then recovers', () => {
-    for (let i = 0; i < OTP_SENDS_PER_WINDOW; i++) expect(store.reserveSend('a@x.com')).toBe('OK');
-    expect(store.reserveSend('a@x.com')).toBe('RATE_LIMITED');
-    expect(store.reserveSend('b@x.com')).toBe('OK'); // other emails unaffected
+  it('allows 3 sends per 15 minutes, then limits, then recovers', async () => {
+    for (let i = 0; i < OTP_SENDS_PER_WINDOW; i++) expect(await store.reserveSend('a@x.com')).toBe('OK');
+    expect(await store.reserveSend('a@x.com')).toBe('RATE_LIMITED');
+    expect(await store.reserveSend('b@x.com')).toBe('OK'); // other emails unaffected
     vi.advanceTimersByTime(OTP_SEND_WINDOW_MS + 1000);
-    expect(store.reserveSend('a@x.com')).toBe('OK');
+    expect(await store.reserveSend('a@x.com')).toBe('OK');
   });
 
-  it('enforces exactly 10 per rolling day (spaced to stay under the 15 min cap)', () => {
-    const s3 = new OtpStore();
+  it('enforces exactly 10 per rolling day (spaced to stay under the 15 min cap)', async () => {
+    const s3 = new OtpStore(new MemoryThrottleStore());
     const r3: string[] = [];
     for (let i = 0; i < 12; i++) {
-      r3.push(s3.reserveSend('e@x.com'));
+      r3.push(await s3.reserveSend('e@x.com'));
       vi.advanceTimersByTime(OTP_SEND_WINDOW_MS + 1000);
     }
     expect(r3.filter((r) => r === 'OK').length).toBe(OTP_SENDS_PER_DAY);
     expect(r3.slice(OTP_SENDS_PER_DAY)).toEqual(['RATE_LIMITED', 'RATE_LIMITED']);
   });
 
-  it('keeps the attempt counter when a new code is issued', () => {
-    store.reserveSend('a@x.com');
-    store.set('a@x.com', '111111', 300_000);
-    for (let i = 0; i < OTP_MAX_ATTEMPTS - 1; i++) expect(store.check('a@x.com', '000000')).toBe('MISMATCH');
-    store.reserveSend('a@x.com');
-    store.set('a@x.com', '222222', 300_000); // new code must NOT reset the counter
-    expect(store.check('a@x.com', '000000')).toBe('LOCKED');
+  it('keeps the attempt counter when a new code is issued', async () => {
+    await store.reserveSend('a@x.com');
+    await store.set('a@x.com', '111111', 300_000);
+    for (let i = 0; i < OTP_MAX_ATTEMPTS - 1; i++) expect(await store.check('a@x.com', '000000')).toBe('MISMATCH');
+    await store.reserveSend('a@x.com');
+    await store.set('a@x.com', '222222', 300_000); // new code must NOT reset the counter
+    expect(await store.check('a@x.com', '000000')).toBe('LOCKED');
   });
 
-  it('locks for 15 minutes after 5 bad attempts, even for the right code and for new sends', () => {
-    store.reserveSend('a@x.com');
-    store.set('a@x.com', '111111', 300_000);
-    for (let i = 0; i < OTP_MAX_ATTEMPTS; i++) store.check('a@x.com', '000000');
-    expect(store.check('a@x.com', '111111')).toBe('LOCKED');
-    expect(store.reserveSend('a@x.com')).toBe('RATE_LIMITED');
+  it('locks for 15 minutes after 5 bad attempts, even for the right code and for new sends', async () => {
+    await store.reserveSend('a@x.com');
+    await store.set('a@x.com', '111111', 300_000);
+    for (let i = 0; i < OTP_MAX_ATTEMPTS; i++) await store.check('a@x.com', '000000');
+    expect(await store.check('a@x.com', '111111')).toBe('LOCKED');
+    expect(await store.reserveSend('a@x.com')).toBe('RATE_LIMITED');
     vi.advanceTimersByTime(OTP_LOCK_MS + 1000);
-    expect(store.reserveSend('a@x.com')).toBe('OK');
-    store.set('a@x.com', '333333', 300_000);
-    expect(store.check('a@x.com', '333333')).toBe('OK');
+    expect(await store.reserveSend('a@x.com')).toBe('OK');
+    await store.set('a@x.com', '333333', 300_000);
+    expect(await store.check('a@x.com', '333333')).toBe('OK');
   });
 
-  it('accepts the right code, rejects wrong-length input, and success clears failures', () => {
-    store.reserveSend('a@x.com');
-    store.set('a@x.com', '123456', 300_000);
-    expect(store.check('a@x.com', '12345')).toBe('MISMATCH');
-    expect(store.check('a@x.com', '1234567890')).toBe('MISMATCH');
-    expect(store.check('a@x.com', ' 123456 ')).toBe('OK');
-    store.delete('a@x.com');
-    expect(store.check('a@x.com', '123456')).toBe('MISSING');
+  it('accepts the right code, rejects wrong-length input, and success clears failures', async () => {
+    await store.reserveSend('a@x.com');
+    await store.set('a@x.com', '123456', 300_000);
+    expect(await store.check('a@x.com', '12345')).toBe('MISMATCH');
+    expect(await store.check('a@x.com', '1234567890')).toBe('MISMATCH');
+    expect(await store.check('a@x.com', ' 123456 ')).toBe('OK');
+    await store.delete('a@x.com');
+    expect(await store.check('a@x.com', '123456')).toBe('MISSING');
   });
 
-  it('expires codes', () => {
-    store.set('a@x.com', '123456', 1000);
+  it('expires codes', async () => {
+    await store.set('a@x.com', '123456', 1000);
     vi.advanceTimersByTime(2000);
-    expect(store.check('a@x.com', '123456')).toBe('EXPIRED');
+    expect(await store.check('a@x.com', '123456')).toBe('EXPIRED');
   });
 });
 

@@ -1,72 +1,133 @@
+import { authThrottleStore, ThrottleStore } from './authThrottleStore';
+
 /**
- * Small in-memory per-key attempt counters, for the sign-in failure lockout and
- * the counselor forgot-password throttle.
+ * Per-address attempt counters: the sign-in failure lockout and the counselor
+ * forgot-password throttle.
  *
- * LIMITATIONS (same as lib/otpStore.ts, accepted for the single instance): state
- * lives in process memory, so it resets on restart or deploy and is not shared
- * between instances. A durable, shared lockout needs a table or Redis.
- *
- * Keys are normalised emails, whether or not the account exists, so the answer
- * never says which addresses have accounts.
+ * Stored in the "AuthThrottle" table (lib/authThrottleStore.ts), so they are
+ * shared by every instance and survive restarts and deploys. Keys are
+ * normalised emails, whether or not the account exists, so the answer never
+ * says which addresses have accounts.
  */
-const MAX_TRACKED_KEYS = 50_000;
 
+/** Sliding window: at most maxAttempts events per windowMs for one key. */
 export class AttemptLimiter {
-  private hits = new Map<string, number[]>();
-
   constructor(
+    private readonly scope: string,
     private readonly maxAttempts: number,
-    private readonly windowMs: number
+    private readonly windowMs: number,
+    private readonly store: ThrottleStore = authThrottleStore
   ) {}
 
-  private recent(key: string, now: number): number[] {
-    const list = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
-    if (list.length) this.hits.set(key, list);
-    else this.hits.delete(key);
-    return list;
-  }
-
   /** Seconds until another attempt is allowed; 0 when it is allowed now. */
-  retryAfterSeconds(key: string, now = Date.now()): number {
-    const list = this.recent(key, now);
-    if (list.length < this.maxAttempts) return 0;
-    return Math.max(1, Math.ceil((list[0] + this.windowMs - now) / 1000));
+  retryAfterSeconds(key: string, now = Date.now()): Promise<number> {
+    return this.store.update(this.scope, key, (s) => {
+      s.events = s.events.filter((t) => now - t < this.windowMs);
+      if (s.events.length < this.maxAttempts) return 0;
+      return Math.max(1, Math.ceil((s.events[0] + this.windowMs - now) / 1000));
+    });
   }
 
-  /** Records one attempt (a failure, or a request being served). */
-  record(key: string, now = Date.now()): void {
-    if (this.hits.size >= MAX_TRACKED_KEYS) this.sweep(now);
-    if (this.hits.size >= MAX_TRACKED_KEYS) {
-      const oldest = this.hits.keys().next().value;
-      if (oldest !== undefined) this.hits.delete(oldest);
-    }
-    const list = this.recent(key, now);
-    list.push(now);
-    this.hits.set(key, list);
+  /** Records one attempt (a request being served). */
+  record(key: string, now = Date.now()): Promise<void> {
+    return this.store.update(this.scope, key, (s) => {
+      s.events = s.events.filter((t) => now - t < this.windowMs);
+      s.events.push(now);
+    });
   }
 
-  clear(key: string): void {
-    this.hits.delete(key);
+  clear(key: string): Promise<void> {
+    return this.store.update(this.scope, key, (s) => {
+      s.events = [];
+    });
   }
 
-  reset(): void {
-    this.hits.clear();
-  }
-
-  private sweep(now: number): void {
-    for (const k of Array.from(this.hits.keys())) this.recent(k, now);
+  /** Test helper. */
+  reset(): Promise<void> {
+    return this.store.clearScope(this.scope);
   }
 }
 
-/** 10 failed sign-ins per email per 15 minutes, across the student, admin, university and counselor logins. */
+/**
+ * Sign-in lockout, per account (normalised email), across the student, admin,
+ * university and counselor logins.
+ *
+ * LOGIN_MAX_FAILURES wrong passwords within LOGIN_FAILURE_WINDOW_MS lock the
+ * address. Locks are short and escalate while failures keep coming: 5, then
+ * 15, then 30 minutes (the cap). The escalation is forgotten 24 hours after the
+ * last lock began, on a successful sign-in, and on a password reset.
+ *
+ * Trade-off: the counter is keyed by account, not by IP, so spreading guesses
+ * over many IPs does not help an attacker; the cost is that anyone who knows an
+ * address can lock it. That is why locks are short and capped, why the lock is
+ * not counted against the password-reset paths (the emailed code on
+ * /api/auth/forgot-password + /reset-password, and the counselor reset link),
+ * and why a completed reset clears the lock at once: the owner of the mailbox
+ * can always get back in. Worst case for a determined attacker: 10 guesses per
+ * 30 minutes per account, about 480 a day.
+ */
 export const LOGIN_MAX_FAILURES = 10;
 export const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
-export const loginFailures = new AttemptLimiter(LOGIN_MAX_FAILURES, LOGIN_FAILURE_WINDOW_MS);
+export const LOGIN_LOCK_STEPS_MS = [5 * 60 * 1000, 15 * 60 * 1000, 30 * 60 * 1000];
+export const LOGIN_LOCK_MEMORY_MS = 24 * 60 * 60 * 1000;
+
+export class LoginLockout {
+  constructor(private readonly store: ThrottleStore = authThrottleStore, private readonly scope = 'login') {}
+
+  /** Seconds the address stays locked; 0 when sign-in may be tried now. */
+  retryAfterSeconds(key: string, now = Date.now()): Promise<number> {
+    return this.store.update(this.scope, key, (s) => {
+      if (s.lockedUntil > now) return Math.max(1, Math.ceil((s.lockedUntil - now) / 1000));
+      if (s.lockedUntil) s.lockedUntil = 0;
+      if (s.lockLevel && now - s.lastLockedAt >= LOGIN_LOCK_MEMORY_MS) {
+        s.lockLevel = 0;
+        s.lastLockedAt = 0;
+      }
+      return 0;
+    });
+  }
+
+  /** Records a wrong password. Returns the seconds of a lock this failure started (0 if none). */
+  recordFailure(key: string, now = Date.now()): Promise<number> {
+    return this.store.update(this.scope, key, (s) => {
+      if (s.lockedUntil > now) return Math.max(1, Math.ceil((s.lockedUntil - now) / 1000));
+      s.lockedUntil = 0;
+      if (s.failures === 0 || now - s.failuresSince >= LOGIN_FAILURE_WINDOW_MS) {
+        s.failures = 0;
+        s.failuresSince = now;
+      }
+      s.failures += 1;
+      if (s.failures < LOGIN_MAX_FAILURES) return 0;
+      const escalate = s.lockLevel > 0 && now - s.lastLockedAt < LOGIN_LOCK_MEMORY_MS;
+      s.lockLevel = escalate ? s.lockLevel + 1 : 1;
+      s.lastLockedAt = now;
+      const lockMs = LOGIN_LOCK_STEPS_MS[Math.min(s.lockLevel, LOGIN_LOCK_STEPS_MS.length) - 1];
+      s.lockedUntil = now + lockMs;
+      s.failures = 0;
+      s.failuresSince = 0;
+      return Math.ceil(lockMs / 1000);
+    });
+  }
+
+  /** Successful sign-in or password reset: forget failures, any lock and the escalation. */
+  clear(key: string): Promise<void> {
+    return this.store.update(this.scope, key, (s) => {
+      Object.assign(s, { failures: 0, failuresSince: 0, lockedUntil: 0, lockLevel: 0, lastLockedAt: 0 });
+    });
+  }
+
+  /** Test helper. */
+  reset(): Promise<void> {
+    return this.store.clearScope(this.scope);
+  }
+}
+
+export const loginFailures = new LoginLockout();
 
 /** 3 counselor reset links per email per 15 minutes. */
 export const COUNSELOR_RESET_MAX = 3;
 export const COUNSELOR_RESET_WINDOW_MS = 15 * 60 * 1000;
-export const counselorResetRequests = new AttemptLimiter(COUNSELOR_RESET_MAX, COUNSELOR_RESET_WINDOW_MS);
+export const counselorResetRequests = new AttemptLimiter('counselor_reset', COUNSELOR_RESET_MAX, COUNSELOR_RESET_WINDOW_MS);
 
 const LOGIN_BLOCKED_MESSAGE = 'Too many failed sign-in attempts. Please try again in a few minutes, or reset your password.';
 export { LOGIN_BLOCKED_MESSAGE };

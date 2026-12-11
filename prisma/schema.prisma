@@ -574,3 +574,25 @@ model AdminModerationLog {
   @@index([createdAt])
   @@index([itemId])
 }
+
+/// Sign-in lockout, one-time-code and reset-link throttles, shared by every
+/// instance and kept across restarts (src/lib/authThrottleStore.ts). One row per
+/// (scope, keyHash); keyHash is an HMAC of the normalised email, never the email.
+/// Rows are short-lived: the app deletes them when they return to empty and
+/// sweeps rows untouched for 48 hours.
+model AuthThrottle {
+  scope         String
+  keyHash       String
+  failures      Int        @default(0)
+  failuresSince DateTime?
+  lockedUntil   DateTime?
+  lockLevel     Int        @default(0)
+  lastLockedAt  DateTime?
+  events        DateTime[] @default([])
+  codeHash      String?
+  codeExpiresAt DateTime?
+  updatedAt     DateTime   @default(now())
+
+  @@id([scope, keyHash])
+  @@index([updatedAt])
+}

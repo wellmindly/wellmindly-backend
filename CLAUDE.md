@@ -49,6 +49,7 @@ Required: `DATABASE_URL`, `JWT_SECRET`. Optional: `PORT`, `ALLOWED_ORIGINS`, `GO
 ## Gotchas
 
 - Counselor sessions use public Jitsi rooms (`meet.jit.si/wellmindly-counseling-<uuid>`, random UUID stored in `CounselorSession.meetingLink`); JWTs are only added when `JITSI_APP_SECRET` is set.
+- Sign-in lockout, one-time codes and the counselor reset-link throttle live in the `AuthThrottle` table (`src/lib/authThrottleStore.ts`), keyed by an HMAC of the email; they fall back to process memory only if the database cannot be used. Unit tests that mock prisma get the memory store automatically.
 - Some schema is still created at boot (`services/contactSchema.ts`, `services/accessControl.ts`), outside Prisma migrations.
 - Do not log or return raw quiz answers or chat text in admin/university responses (`dataExposure.test.ts`).
 - Never print backend environment variables or application logs into CI or workflow output.

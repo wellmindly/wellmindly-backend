@@ -21,15 +21,16 @@ import app from '../app';
 import { signToken, verifyToken, passwordFingerprint } from '../lib/jwt';
 import { isTokenStillValid, clearAuthStateCache, keepSessionAfterPasswordChange } from '../lib/authState';
 import { loginFailures, counselorResetRequests, LOGIN_MAX_FAILURES, AttemptLimiter } from '../lib/attemptLimiter';
+import { MemoryThrottleStore } from '../lib/authThrottleStore';
 
 const SECRET = process.env.JWT_SECRET || 'test-secret';
 const HASH = bcrypt.hashSync('correct-horse', 4);
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
   clearAuthStateCache();
-  loginFailures.reset();
-  counselorResetRequests.reset();
+  await loginFailures.reset();
+  await counselorResetRequests.reset();
   h.sendEmail.mockResolvedValue(true);
 });
 
@@ -178,12 +179,29 @@ describe('per-email sign-in lockout', () => {
     expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
   }, 30000);
 
-  it('window expiry lets attempts through again', () => {
-    const l = new AttemptLimiter(2, 1000);
-    l.record('k', 0);
-    l.record('k', 10);
-    expect(l.retryAfterSeconds('k', 500)).toBeGreaterThan(0);
-    expect(l.retryAfterSeconds('k', 1001)).toBe(0);
+  it('the emailed reset still works while the address is locked, and clears the lock', async () => {
+    const e = 'locked-reset@example.test';
+    h.userFindUnique.mockResolvedValue(user(e));
+    h.userUpdate.mockResolvedValue({ id: 'u-1' });
+    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await login(e);
+    expect((await login(e, 'correct-horse')).status).toBe(429);
+
+    expect((await request(app).post('/api/auth/forgot-password').send({ email: e })).status).toBe(200);
+    const html = String(h.sendEmail.mock.calls[h.sendEmail.mock.calls.length - 1][0].html);
+    const code = html.match(/\b\d{6}\b/)?.[0];
+    expect(code).toBeTruthy();
+    const reset = await request(app).post('/api/auth/reset-password').send({ email: e, otp: code, newPassword: 'brand-new-pass' });
+    expect(reset.status).toBe(200);
+    // The mocked user still carries the old hash, so the old password proves the lock is gone.
+    expect((await login(e, 'correct-horse')).status).toBe(200);
+  }, 30000);
+
+  it('window expiry lets attempts through again', async () => {
+    const l = new AttemptLimiter('test_window', 2, 1000, new MemoryThrottleStore());
+    await l.record('k', 0);
+    await l.record('k', 10);
+    expect(await l.retryAfterSeconds('k', 500)).toBeGreaterThan(0);
+    expect(await l.retryAfterSeconds('k', 1001)).toBe(0);
   });
 });
 
