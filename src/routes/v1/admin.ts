@@ -609,6 +609,10 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
       startTime: newStart,
       endTime: newEnd,
       status: 'CONFIRMED',
+      // Reminders already sent were for the old time; the new time gets its own.
+      ...(newStart.getTime() !== existingSession.startTime.getTime()
+        ? { reminder24hSentAt: null, reminder1hSentAt: null, reminder10mSentAt: null }
+        : {}),
     },
     include: {
       counselor: { include: { user: { select: { firstName: true, lastName: true, email: true } } } },

@@ -409,6 +409,11 @@ model CounselorSession {
   cancellationReason String?
   version            Int              @default(1)
   deletedAt          DateTime?
+  /// When each reminder was claimed (utils/reminderService.ts): set once, atomically, so
+  /// a restart or a second instance never sends it twice. Cleared when an admin reschedules.
+  reminder24hSentAt  DateTime?
+  reminder1hSentAt   DateTime?
+  reminder10mSentAt  DateTime?
   notes              SessionNote[]
   studentFeedback    StudentFeedback?
   counselorFeedback  CounselorFeedback?

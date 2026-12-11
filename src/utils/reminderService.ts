@@ -14,84 +14,135 @@ const REMINDERS = [
   { kind: '10m', text: '10 minutes', offsetMs: 10 * MINUTE_MS },
 ] as const;
 
-// Second guard against duplicates (restart-free process, overlapping ticks, retries).
-// Bounded: oldest keys are dropped first (Map keeps insertion order).
-const SENT_MAX = 5000;
-const sent = new Map<string, true>();
-let lastTickAt: Date | null = null;
+type ReminderKind = (typeof REMINDERS)[number]['kind'];
 
-function markSent(key: string): boolean {
-  if (sent.has(key)) return false;
-  sent.set(key, true);
-  while (sent.size > SENT_MAX) {
-    const oldest = sent.keys().next().value;
-    if (oldest === undefined) break;
-    sent.delete(oldest);
+/**
+ * Claims one reminder for one session, atomically, in the database. Returns true for exactly
+ * one caller: the UPDATE only matches while the column is NULL, and Postgres row locking makes
+ * a concurrent second UPDATE (another tick, another instance, a process that just restarted)
+ * re-check the condition after the first commits and match nothing. The session must still be
+ * CONFIRMED and not deleted at claim time. The claim is made before the emails are queued, so
+ * a crash between the two loses that reminder rather than sending it twice (at most once).
+ */
+export async function claimReminder(sessionId: string, kind: ReminderKind, at: Date = new Date()): Promise<boolean> {
+  let rows: Array<{ id: string }>;
+  // One fixed statement per column (column names cannot be bound parameters).
+  switch (kind) {
+    case '24h':
+      rows = await prisma.$queryRaw<Array<{ id: string }>>`
+        UPDATE "CounselorSession" SET "reminder24hSentAt" = ${at}
+        WHERE "id" = ${sessionId} AND "reminder24hSentAt" IS NULL
+          AND "status" = 'CONFIRMED' AND "deletedAt" IS NULL
+        RETURNING "id"`;
+      break;
+    case '1h':
+      rows = await prisma.$queryRaw<Array<{ id: string }>>`
+        UPDATE "CounselorSession" SET "reminder1hSentAt" = ${at}
+        WHERE "id" = ${sessionId} AND "reminder1hSentAt" IS NULL
+          AND "status" = 'CONFIRMED' AND "deletedAt" IS NULL
+        RETURNING "id"`;
+      break;
+    case '10m':
+      rows = await prisma.$queryRaw<Array<{ id: string }>>`
+        UPDATE "CounselorSession" SET "reminder10mSentAt" = ${at}
+        WHERE "id" = ${sessionId} AND "reminder10mSentAt" IS NULL
+          AND "status" = 'CONFIRMED' AND "deletedAt" IS NULL
+        RETURNING "id"`;
+      break;
+    default:
+      return false;
   }
-  return true;
+  return rows.length === 1;
 }
+
+/**
+ * One scheduler per process. Only the window bookkeeping (lastTickAt) is per process; whether a
+ * reminder was sent lives in the database, so several runners (instances) can tick at once.
+ */
+export function createReminderRunner() {
+  let lastTickAt: Date | null = null;
+
+  /**
+   * Windows are contiguous and non-overlapping: tick N covers [prevTick, now), and a reminder
+   * with offset X fires for sessions starting in [prevTick + X, now + X). Because the window
+   * is measured from the previous actual tick, interval drift cannot create gaps or overlaps.
+   * Only CONFIRMED sessions are reminded: bookings are created CONFIRMED and nothing in the
+   * product creates PENDING sessions, so PENDING is deliberately left out.
+   */
+  async function check(now: Date = new Date()): Promise<void> {
+    // After a long stall do not replay hours of windows; cap at two ticks.
+    const earliest = new Date(now.getTime() - 2 * TICK_MS);
+    let from = lastTickAt ?? new Date(now.getTime() - TICK_MS);
+    if (from < earliest) from = earliest;
+    lastTickAt = now;
+
+    const smallest = Math.min(...REMINDERS.map((r) => r.offsetMs));
+    const largest = Math.max(...REMINDERS.map((r) => r.offsetMs));
+
+    const upcomingSessions = await prisma.counselorSession.findMany({
+      where: {
+        status: 'CONFIRMED',
+        deletedAt: null,
+        startTime: {
+          gte: new Date(from.getTime() + smallest),
+          lt: new Date(now.getTime() + largest),
+        },
+      },
+      include: {
+        student: true,
+        counselor: {
+          include: {
+            user: true,
+          },
+        },
+      },
+    });
+
+    for (const session of upcomingSessions) {
+      const start = session.startTime.getTime();
+      for (const r of REMINDERS) {
+        if (start >= from.getTime() + r.offsetMs && start < now.getTime() + r.offsetMs) {
+          let claimed = false;
+          try {
+            claimed = await claimReminder(session.id, r.kind, now);
+          } catch (err) {
+            console.error('[ReminderScheduler Error]: could not claim a reminder', err);
+          }
+          if (claimed) sendSessionReminder(session, r.text);
+        }
+      }
+    }
+  }
+
+  return {
+    check,
+    /** Test helper. */
+    reset(): void {
+      lastTickAt = null;
+    },
+  };
+}
+
+const defaultRunner = createReminderRunner();
 
 /** Test helper. */
 export function resetReminderState(): void {
-  sent.clear();
-  lastTickAt = null;
+  defaultRunner.reset();
 }
 
 export function startReminderScheduler(): void {
   // Check reminders every 5 minutes
   setInterval(async () => {
     try {
-      await checkAndSendReminders();
+      await defaultRunner.check();
     } catch (err) {
       console.error('[ReminderScheduler Error]:', err);
     }
   }, TICK_MS);
 }
 
-/**
- * Windows are contiguous and non-overlapping: tick N covers [prevTick, now), and a reminder
- * with offset X fires for sessions starting in [prevTick + X, now + X). Because the window
- * is measured from the previous actual tick, interval drift cannot create gaps or overlaps.
- * Only CONFIRMED sessions are reminded: bookings are created CONFIRMED and nothing in the
- * product creates PENDING sessions, so PENDING is deliberately left out.
- */
 export async function checkAndSendReminders(now: Date = new Date()): Promise<void> {
-  // After a long stall do not replay hours of windows; cap at two ticks.
-  const earliest = new Date(now.getTime() - 2 * TICK_MS);
-  let from = lastTickAt ?? new Date(now.getTime() - TICK_MS);
-  if (from < earliest) from = earliest;
-  lastTickAt = now;
-
-  const smallest = Math.min(...REMINDERS.map((r) => r.offsetMs));
-  const largest = Math.max(...REMINDERS.map((r) => r.offsetMs));
-
-  const upcomingSessions = await prisma.counselorSession.findMany({
-    where: {
-      status: 'CONFIRMED',
-      deletedAt: null,
-      startTime: {
-        gte: new Date(from.getTime() + smallest),
-        lt: new Date(now.getTime() + largest),
-      },
-    },
-    include: {
-      student: true,
-      counselor: {
-        include: {
-          user: true,
-        },
-      },
-    },
-  });
-
-  for (const session of upcomingSessions) {
-    const start = session.startTime.getTime();
-    for (const r of REMINDERS) {
-      if (start >= from.getTime() + r.offsetMs && start < now.getTime() + r.offsetMs) {
-        if (markSent(`${session.id}:${r.kind}`)) sendSessionReminder(session, r.text);
-      }
-    }
-  }
+  return defaultRunner.check(now);
 }
 
 function sendSessionReminder(session: any, windowText: string): void {
