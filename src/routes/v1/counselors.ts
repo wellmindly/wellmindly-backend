@@ -5,6 +5,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma';
+import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
 import { signToken, passwordFingerprint } from '../../lib/jwt';
 import { clearAuthStateCache, keepSessionAfterPasswordChange } from '../../lib/authState';
 import {
@@ -67,10 +68,22 @@ router.post('/verify-invite', async (req: Request, res: Response) => {
     return;
   }
 
+  // Prefill for the setup form: the credentials on the newest application with this
+  // email (what the admin saw and approved in Counselor Applications), or null for a
+  // direct invite. The invitation row itself stores no credentials.
+  const application = await prisma.counselorOnboarding.findFirst({
+    // Exact match: `equals` + insensitive is ILIKE, where `_`/`%` are wildcards.
+    where: { email: emailEqualsExact(invitation.email) },
+    orderBy: { createdAt: 'desc' },
+    select: { credentials: true },
+  });
+  const credentials = application?.credentials?.trim() || null;
+
   sendSuccess(res, {
     email: invitation.email,
     firstName: invitation.firstName,
     lastName: invitation.lastName,
+    credentials,
   });
 });
 
@@ -131,13 +144,25 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     avatarUrl?: string;
   };
 
-  if (!token || typeof token !== 'string' || !password || !credentials) {
+  if (!token || typeof token !== 'string' || !password || typeof credentials !== 'string' || !credentials.trim()) {
     sendError(res, 'INVALID_INPUT', 'Token, password, and credentials are required', 400);
     return;
   }
 
   if (typeof password !== 'string' || password.length < 8) {
     sendError(res, 'INVALID_INPUT', 'Password must be at least 8 characters long', 400);
+    return;
+  }
+
+  const cleanCredentials = parseCredentials(credentials);
+  if (!cleanCredentials.ok) {
+    sendError(res, 'INVALID_INPUT', cleanCredentials.message, 400);
+    return;
+  }
+  // Missing means none: no invented tags are shown to students.
+  const cleanSpecializations = parseSpecializations(specializations);
+  if (!cleanSpecializations.ok) {
+    sendError(res, 'INVALID_INPUT', cleanSpecializations.message, 400);
     return;
   }
 
@@ -182,8 +207,8 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     await tx.counselorProfile.create({
       data: {
         userId: newUser.id,
-        credentials,
-        specializations: specializations || ['General Wellness'],
+        credentials: cleanCredentials.value,
+        specializations: cleanSpecializations.value,
         bio: bio || '',
         phone: phone || '',
         avatarUrl: avatarUrl ? normalizeAvatarUrl(avatarUrl) : null,
@@ -669,11 +694,21 @@ router.put('/me/profile', async (req: AuthenticatedRequest, res: Response) => {
 
   const optionalString = (v: unknown) => v === undefined || v === null || typeof v === 'string';
   if (
-    (specializations !== undefined && (!Array.isArray(specializations) || specializations.some((s: unknown) => typeof s !== 'string'))) ||
+    (specializations !== undefined && !Array.isArray(specializations)) ||
     (credentials !== undefined && typeof credentials !== 'string') || !optionalString(bio) || !optionalString(phone) ||
     !optionalString(avatarUrl) || !optionalString(timezone)
   ) {
     sendError(res, 'INVALID_INPUT', 'Invalid profile fields', 400);
+    return;
+  }
+  const cleanSpecializations = specializations === undefined ? undefined : parseSpecializations(specializations);
+  if (cleanSpecializations && !cleanSpecializations.ok) {
+    sendError(res, 'INVALID_INPUT', cleanSpecializations.message, 400);
+    return;
+  }
+  const cleanCredentials = credentials === undefined ? undefined : parseCredentials(credentials);
+  if (cleanCredentials && !cleanCredentials.ok) {
+    sendError(res, 'INVALID_INPUT', cleanCredentials.message, 400);
     return;
   }
 
@@ -693,8 +728,8 @@ router.put('/me/profile', async (req: AuthenticatedRequest, res: Response) => {
   const updatedProfile = await prisma.counselorProfile.update({
     where: { id: profile.id },
     data: {
-      specializations,
-      credentials,
+      specializations: cleanSpecializations?.value,
+      credentials: cleanCredentials?.value,
       bio,
       phone,
       avatarUrl,

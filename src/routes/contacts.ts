@@ -1354,7 +1354,8 @@ router.post(
           data: {
             userId: user.id,
             credentials: application.credentials,
-            specializations: ['Youth Wellbeing', 'Mentorship'],
+            // The application form has no specializations: the counselor adds their own.
+            specializations: [],
             bio: application.experience || application.message,
             phone: application.phone,
             status: 'ACTIVE',
