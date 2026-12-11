@@ -235,7 +235,7 @@ router.post('/login', async (req: Request, res: Response) => {
   // Repeated failures for one address lock further tries for a while, whether or
   // not the address has an account (see lib/attemptLimiter.ts).
   const attemptKey = emailKey(email) ?? '';
-  const retryAfter = loginFailures.retryAfterSeconds(attemptKey);
+  const retryAfter = await loginFailures.retryAfterSeconds(attemptKey);
   if (retryAfter > 0) {
     res.set('Retry-After', String(retryAfter));
     sendError(res, 'TOO_MANY_ATTEMPTS', LOGIN_BLOCKED_MESSAGE, 429);
@@ -250,18 +250,18 @@ router.post('/login', async (req: Request, res: Response) => {
   if (!user || user.role !== 'COUNSELOR' || !user.passwordHash) {
     // Same work as a wrong password, so the response time does not tell the two apart.
     await burnPasswordCheck(bcrypt, password);
-    loginFailures.record(attemptKey);
+    await loginFailures.recordFailure(attemptKey);
     sendError(res, 'INVALID_CREDENTIALS', 'Invalid email or password', 401);
     return;
   }
 
   const validPassword = await bcrypt.compare(password, user.passwordHash);
   if (!validPassword) {
-    loginFailures.record(attemptKey);
+    await loginFailures.recordFailure(attemptKey);
     sendError(res, 'INVALID_CREDENTIALS', 'Invalid email or password', 401);
     return;
   }
-  loginFailures.clear(attemptKey);
+  await loginFailures.clear(attemptKey);
 
   if (user.counselorProfile?.status === 'SUSPENDED') {
     sendError(res, 'ACCOUNT_SUSPENDED', 'Your counselor account is suspended', 403);
@@ -310,12 +310,12 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
 
     // At most a few reset links per address per 15 minutes, counted for any address
     // (real or not) so the throttle reveals nothing and the inbox is not flooded.
-    if (counselorResetRequests.retryAfterSeconds(emailLower) > 0) {
+    if (await counselorResetRequests.retryAfterSeconds(emailLower) > 0) {
       await new Promise((resolve) => setTimeout(resolve, 400 + Math.floor(Math.random() * 400)));
       sendSuccess(res, { message: genericMessage });
       return;
     }
-    counselorResetRequests.record(emailLower);
+    await counselorResetRequests.record(emailLower);
 
     const user = await prisma.user.findUnique({
       where: { email: emailLower },
@@ -484,7 +484,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
     // Sessions opened with the old password stop working now, not at the next 30 s refresh.
     clearAuthStateCache(user.id);
-    loginFailures.clear(user.email.toLowerCase());
+    await loginFailures.clear(user.email.toLowerCase());
 
     logAuditEvent({
       actorId: user.id,
