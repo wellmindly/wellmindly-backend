@@ -1356,7 +1356,9 @@ router.post(
             credentials: application.credentials,
             // The application form has no specializations: the counselor adds their own.
             specializations: [],
-            bio: application.experience || application.message,
+            // Experience and message were written to the team, not to students: the
+            // counselor writes their own public bio in the portal.
+            bio: '',
             phone: application.phone,
             status: 'ACTIVE',
           },
