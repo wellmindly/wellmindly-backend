@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({ userFindUnique: vi.fn(), userUpdate: vi.fn(), send
 vi.mock('../lib/prisma', () => ({
   default: {
     user: { findUnique: (a: any) => h.userFindUnique(a), update: (a: any) => h.userUpdate(a), findFirst: vi.fn() },
+    deviceToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     counselorProfile: { findUnique: vi.fn() },
     auditLog: { create: vi.fn().mockResolvedValue({}) },
   },

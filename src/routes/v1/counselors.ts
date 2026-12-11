@@ -510,6 +510,8 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
     // Sessions opened with the old password stop working now, not at the next 30 s refresh.
     clearAuthStateCache(user.id);
+    // A reset signs out every device, so none of them should keep receiving pushes.
+    await prisma.deviceToken.deleteMany({ where: { userId: user.id } });
     await loginFailures.clear(user.email.toLowerCase());
 
     logAuditEvent({

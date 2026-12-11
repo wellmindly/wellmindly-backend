@@ -13,7 +13,7 @@ vi.mock('../utils/mailer', () => ({
 
 const mockFindUnique = vi.fn();
 vi.mock('../lib/prisma', () => ({
-  default: { user: { findUnique: (a: any) => mockFindUnique(a), update: vi.fn() } },
+  default: { user: { findUnique: (a: any) => mockFindUnique(a), update: vi.fn() }, deviceToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) } },
 }));
 
 import app from '../app';

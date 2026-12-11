@@ -4,6 +4,9 @@ import { z } from 'zod';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { isValidTimeZone } from '../lib/localDay';
+import { PREFERENCE_DEFAULTS } from '../lib/notificationDefaults';
+
+export { PREFERENCE_DEFAULTS };
 
 /**
  * Push notification registration and switches (mounted under /api/notifications).
@@ -23,16 +26,6 @@ const router = Router();
 /** Most installs a user keeps; registering one more drops the least recently seen. */
 export const MAX_DEVICES_PER_USER = 10;
 
-export const PREFERENCE_DEFAULTS = {
-  sessionReminders: true,
-  talkReplies: true,
-  dailyCheckIn: false,
-  quizNudges: false,
-  dailyReminderTime: '20:00',
-  timezone: null as string | null,
-  quietHoursStart: '22:00',
-  quietHoursEnd: '08:00',
-};
 
 // Writes are cheap but each touches the database; cap them per user (IP as a fallback).
 const writeLimiter = rateLimit({
@@ -149,7 +142,7 @@ router.put('/devices', ...signedIn, writeLimiter, async (req: Request, res: Resp
       res.status(401).json({ error: 'Account is no longer active' });
       return;
     }
-    console.error('Device token register failed:', e?.code || (e as Error)?.message);
+    console.error('Device token register failed:', e?.code || e?.name);
     res.status(500).json({ error: 'Failed to register this device' });
   }
 });
@@ -165,7 +158,7 @@ router.post('/devices/remove', ...signedIn, writeLimiter, async (req: Request, r
     // Same answer whether the token was unknown or someone else's: no way to probe tokens.
     res.status(200).json({ removed: count > 0 });
   } catch (e: any) {
-    console.error('Device token remove failed:', e?.code || (e as Error)?.message);
+    console.error('Device token remove failed:', e?.code || e?.name);
     res.status(500).json({ error: 'Failed to remove this device' });
   }
 });
@@ -176,7 +169,7 @@ router.delete('/devices', ...signedIn, writeLimiter, async (req: Request, res: R
     const removed = await removeAllDeviceTokens(req.user!.sub);
     res.status(200).json({ removed });
   } catch (e: any) {
-    console.error('Device token remove-all failed:', e?.code || (e as Error)?.message);
+    console.error('Device token remove-all failed:', e?.code || e?.name);
     res.status(500).json({ error: 'Failed to remove devices' });
   }
 });
@@ -187,10 +180,18 @@ router.get('/preferences', ...signedIn, async (req: Request, res: Response) => {
     const row = await prisma.notificationPreference.findUnique({ where: { userId: req.user!.sub } });
     res.status(200).json({ preferences: toPreferencesDto(row) });
   } catch (e: any) {
-    console.error('Notification preferences read failed:', e?.code || (e as Error)?.message);
+    console.error('Notification preferences read failed:', e?.code || e?.name);
     res.status(500).json({ error: 'Failed to load notification settings' });
   }
 });
+
+/** Postgres 23514 (check_violation), however this Prisma version wraps the driver error. */
+const isCheckViolation = (e: any): boolean =>
+  e?.code === 'P2004' ||
+  e?.cause?.originalCode === '23514' ||
+  e?.meta?.driverAdapterError?.cause?.originalCode === '23514';
+
+const QUIET_HOURS_EQUAL = { field: 'quietHoursEnd', message: 'Quiet hours must start and end at different times' };
 
 /** PATCH /api/notifications/preferences  { any subset of the settings } */
 router.patch('/preferences', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
@@ -203,10 +204,7 @@ router.patch('/preferences', ...signedIn, writeLimiter, async (req: Request, res
     const start = body.data.quietHoursStart ?? current.quietHoursStart;
     const end = body.data.quietHoursEnd ?? current.quietHoursEnd;
     if (start === end) {
-      res.status(400).json({
-        error: 'Invalid request',
-        details: [{ field: 'quietHoursEnd', message: 'Quiet hours must start and end at different times' }],
-      });
+      res.status(400).json({ error: 'Invalid request', details: [QUIET_HOURS_EQUAL] });
       return;
     }
 
@@ -229,7 +227,13 @@ router.patch('/preferences', ...signedIn, writeLimiter, async (req: Request, res
       res.status(401).json({ error: 'Account is no longer active' });
       return;
     }
-    console.error('Notification preferences update failed:', e?.code || (e as Error)?.message);
+    // Backstop for the check above: a concurrent PATCH can change the other end between our read and
+    // write; the NotificationPreference_quiet_hours_differ CHECK constraint refuses the equal pair.
+    if (isCheckViolation(e)) {
+      res.status(400).json({ error: 'Invalid request', details: [QUIET_HOURS_EQUAL] });
+      return;
+    }
+    console.error('Notification preferences update failed:', e?.code || e?.name);
     res.status(500).json({ error: 'Failed to save notification settings' });
   }
 });
