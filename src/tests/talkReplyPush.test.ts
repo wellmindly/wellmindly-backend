@@ -38,6 +38,7 @@ import app from '../app';
 import { signToken } from '../lib/jwt';
 import { setFcmClientForTests, type FcmClient, type FcmMessage } from '../services/fcm';
 import { pushTalkReply, TALK_REPLY_INTERVAL_MS } from '../services/talkPushes';
+import { isCrisisFlagged } from '../services/talkModeration';
 
 const tag = `trp${Date.now()}${Math.floor(Math.random() * 1e6)}`;
 const userIds: string[] = [];
@@ -211,6 +212,72 @@ describe('TalkMindly reply push', () => {
     expect((await reply(other.auth, crisisText.id)).status).toBe(201);
     await settle();
     expect(await talkRows(author.id)).toHaveLength(0);
+  });
+
+  // Text the deterministic detector does not catch: only the AI moderation flagged it.
+  const QUIET_CRISIS = 'Lately nothing feels worth it and I keep pulling away from people.';
+  const SAFETY_REASON = 'Safety alert: Crisis content detected. Pending clinical team review.';
+
+  it('a crisis-flagged note approved in the admin console (signals cleared, no auto-flag row) never pushes', async () => {
+    const author = await mkUser();
+    const other = await mkUser();
+    const note = await mkNote(author.id, { content: QUIET_CRISIS, status: 'FLAGGED', moderationReason: SAFETY_REASON });
+    expect(await prisma.auditLog.count({ where: { targetId: note.id } })).toBe(0); // the best-effort auto-flag row is missing
+    const ok = await request(app)
+      .post(`/api/admin/talk/flagged/note/${note.id}/resolve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'APPROVE', outreachNote: OUTREACH });
+    expect(ok.status).toBe(200);
+    // Approval cleared moderationReason, so the flag-based check alone no longer sees it.
+    expect(await isCrisisFlagged('TalkNote', note.id)).toBe(false);
+
+    const res = await reply(other.auth, note.id);
+    expect(res.status).toBe(201);
+    expect(res.body.reply.status).toBe('APPROVED');
+    expect(await pushTalkReply(res.body.reply.id)).toBeNull();
+    await settle();
+    expect(await talkRows(author.id)).toHaveLength(0);
+    expect(fcmSent).toHaveLength(0);
+  });
+
+  it('a reply approved as crisis on the talk moderation route never pushes, nor do later replies in that thread', async () => {
+    const author = await mkUser();
+    const other = await mkUser();
+    const third = await mkUser();
+    const note = await mkNote(author.id);
+    const flagged = await prisma.talkReply.create({
+      data: { noteId: note.id, userId: other.id, nickname: 'QA', avatar: 'fox', content: QUIET_CRISIS, status: 'FLAGGED', moderationReason: SAFETY_REASON },
+    });
+    const ok = await request(app)
+      .post(`/api/talk/moderation/reply/${flagged.id}/resolve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve', outreachNote: OUTREACH });
+    expect(ok.status).toBe(200);
+    expect((await prisma.talkReply.findUnique({ where: { id: flagged.id } }))?.status).toBe('APPROVED');
+    expect(await pushTalkReply(flagged.id)).toBeNull();
+
+    // A later ordinary reply from someone else, in the same thread.
+    const later = await reply(third.auth, note.id);
+    expect(later.status).toBe(201);
+    expect(later.body.reply.status).toBe('APPROVED');
+    await settle();
+    expect(await talkRows(author.id)).toHaveLength(0);
+    expect(fcmSent).toHaveLength(0);
+  });
+
+  it('if the crisis-history lookup fails, no push (recall wins)', async () => {
+    const author = await mkUser();
+    const other = await mkUser();
+    const note = await mkNote(author.id);
+    const r = await prisma.talkReply.create({ data: { noteId: note.id, userId: other.id, nickname: 'QA', avatar: 'fox', content: 'Same here.', status: 'APPROVED' } });
+    const spy = vi.spyOn(prisma.auditLog, 'findFirst').mockRejectedValueOnce(new Error('db down'));
+    try {
+      expect(await pushTalkReply(r.id)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await talkRows(author.id)).toHaveLength(0);
+    expect(await pushTalkReply(r.id)).toBe('SENT'); // and works once the lookup does
   });
 
   it('respects the talkReplies switch', async () => {
