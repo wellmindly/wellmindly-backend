@@ -18,6 +18,27 @@ export function isValidTimeZone(tz: unknown): tz is string {
   }
 }
 
+// Names for plain UTC. Intl canonicalises most of them to "UTC"; the list covers ICU versions that do not.
+const UTC_ALIASES = new Set([
+  'utc', 'etc/utc', 'gmt', 'etc/gmt', 'uct', 'etc/uct', 'universal', 'etc/universal', 'zulu', 'etc/zulu',
+  'gmt0', 'gmt+0', 'gmt-0', 'etc/gmt0', 'etc/gmt+0', 'etc/gmt-0', 'greenwich', 'etc/greenwich',
+]);
+
+/**
+ * True for a zone that is just UTC under some name (UTC, Etc/UTC, GMT, Etc/GMT, Zulu, ...). Emulators,
+ * webviews and unset devices report these, so they say nothing about where the student is. Real zones
+ * that happen to sit at UTC+0 (Europe/London, Africa/Abidjan) are not UTC aliases.
+ */
+export function isUtcAlias(tz: unknown): boolean {
+  if (!isValidTimeZone(tz)) return false;
+  if (UTC_ALIASES.has(tz.toLowerCase())) return true;
+  try {
+    return UTC_ALIASES.has(new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /** Stored timezone wins unless it is the default/invalid; then the hint; then UTC. */
 export function resolveTimeZone(stored?: string | null, hint?: unknown): string {
   if (isValidTimeZone(stored) && stored !== 'UTC') return stored;

@@ -215,6 +215,39 @@ describe('PUT /devices with the device timezone (N-05a)', () => {
     }
   );
 
+  it.each([['UTC'], ['Etc/UTC'], ['GMT'], ['Etc/GMT'], ['utc'], ['Etc/Zulu'], ['Universal']])(
+    'a UTC alias from the device (%s) is not stored, and a later real zone is',
+    async (utc) => {
+      const k = `tzutc${Math.random().toString(36).slice(2, 8)}`;
+      await mkUser(k);
+      const first = await register(k, { token: fcm(`${k}a`), platform: 'android', timezone: utc });
+      expect(first.status).toBe(200);
+      expect(first.body.timezoneSaved).toBe(false);
+      expect(await pref(k)).toBeNull();
+      const second = await register(k, { token: fcm(`${k}b`), platform: 'android', timezone: 'Asia/Kolkata' });
+      expect(second.body.timezoneSaved).toBe(true);
+      expect((await pref(k))!.timezone).toBe('Asia/Kolkata');
+    }
+  );
+
+  it('a real zone at UTC+0 (Europe/London, Africa/Abidjan) is still stored', async () => {
+    for (const zone of ['Europe/London', 'Africa/Abidjan']) {
+      const k = `tz0${Math.random().toString(36).slice(2, 8)}`;
+      await mkUser(k);
+      const res = await register(k, { token: fcm(k), platform: 'android', timezone: zone });
+      expect(res.body.timezoneSaved).toBe(true);
+      expect((await pref(k))!.timezone).toBe(zone);
+    }
+  });
+
+  it('a UTC alias leaves an existing unset row unset', async () => {
+    await mkUser('tz9');
+    await prisma.notificationPreference.create({ data: { userId: ids.tz9 } });
+    const res = await register('tz9', { token: fcm('tz9'), platform: 'web', timezone: 'Etc/UTC' });
+    expect(res.body.timezoneSaved).toBe(false);
+    expect((await pref('tz9'))!.timezone).toBeNull();
+  });
+
   it('without a timezone (older apps) the response and the preferences are unchanged', async () => {
     await mkUser('tz6');
     for (const body of [{ token: fcm('tz6'), platform: 'android' }, { token: fcm('tz6'), platform: 'android', timezone: null }]) {
