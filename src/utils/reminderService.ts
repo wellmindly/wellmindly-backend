@@ -119,7 +119,7 @@ export function createReminderRunner() {
               await pushSessionToStudent(
                 session.studentId,
                 r.kind === '1h' ? 'session_1h' : 'session_10m',
-                sessionDedupeKey.reminder(r.kind, session.id, session.startTime),
+                sessionDedupeKey.reminder(r.kind, session.id, session.startTime, now),
                 now
               );
             }

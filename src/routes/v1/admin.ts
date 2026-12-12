@@ -661,7 +661,7 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
   void pushSessionToStudent(
     updated.studentId,
     'session_changed',
-    sessionDedupeKey.moved(id, newStart, targetCounselorId)
+    sessionDedupeKey.moved(id, newStart, targetCounselorId, updated.updatedAt)
   );
 
   logAuditEvent({
