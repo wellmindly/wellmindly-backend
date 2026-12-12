@@ -1,7 +1,16 @@
 import prisma from '../lib/prisma';
+import { Prisma } from '../generated/prisma/client';
 import { detectCrisis } from '../lib/crisisDetection';
-import { knownQuizForTitle } from '../lib/quizScoring';
-import { bandFor } from '../lib/wellbeing';
+import { knownQuizForTitle, KNOWN_QUIZZES } from '../lib/quizScoring';
+import { needsSupportFloor, WELLBEING_MAX_SCORE } from '../lib/wellbeing';
+import { buildInsightInput } from './resultInsight';
+import { crisisFlaggedIds } from './talkModeration';
+import {
+  TALK_AUTO_FLAG_ACTION,
+  TALK_ESCALATE_ACTIONS,
+  TALK_PROFILE_CRISIS_ACTION,
+  TALK_UNSAVED_CRISIS_ACTION,
+} from './talkEscalation';
 import { inQuietHours, MAX_PUSHES_PER_DAY, pushesToday, pushTimeZone } from './pushSender';
 import { pushToStudent } from './sessionPushes';
 
@@ -11,8 +20,9 @@ import { pushToStudent } from './sessionPushes';
  * weeks). Group `quizNudges`, off by default (NotificationPreference), so only students who turned
  * it on are ever considered.
  *
- * Not sent when the student has taken the check-in again since, when that result was in the
- * heaviest band or holds text the crisis detector matches, or when the account is deleted.
+ * Not sent when the student has taken the check-in again since, when the app treats that result
+ * as support-first (demanding or heavy band, or the Mood support floor), when the student hit a
+ * TalkMindly crisis path in the last 14 days, or when the account is deleted.
  *
  * Normal priority. Quiet hours and the daily cap defer it instead of using it up: while either
  * applies the result is left unclaimed and picked up on a later tick, up to CATCH_UP_MS after day 14.
@@ -26,6 +36,8 @@ export const QUIZ_NUDGE_CATCH_UP_MS = 48 * 60 * 60 * 1000;
 export const quizNudgeDedupeKey = (resultId: string) => `quiz_nudge:${resultId}`;
 
 const BATCH = 200;
+/** How far back a TalkMindly crisis signal blocks the reminder. */
+export const QUIZ_NUDGE_CRISIS_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000;
 
 function collectStrings(value: unknown, out: string[] = [], depth = 0): string[] {
   if (out.length > 500 || depth > 6) return out;
@@ -41,14 +53,73 @@ function collectStrings(value: unknown, out: string[] = [], depth = 0): string[]
 }
 
 /** Stored classification is JSON ({ classification, aiFeedback, answers }) or, for old rows, plain text. */
-function storedTextIsCrisis(classification: string): boolean {
-  let parsed: unknown = classification;
+function parseStored(classification: string): { answers: unknown; all: unknown } {
   try {
-    parsed = JSON.parse(classification);
+    const parsed = JSON.parse(classification) as { answers?: unknown } | null;
+    return { answers: parsed && typeof parsed === 'object' ? parsed.answers : undefined, all: parsed };
   } catch {
-    /* plain text */
+    return { answers: undefined, all: classification };
   }
-  return collectStrings(parsed).some((t) => detectCrisis(t).isCrisis);
+}
+
+/**
+ * The app's support-first rule for a Wellbeing check-in result, reused so it stays in step:
+ * buildInsightInput says 'support' for the demanding and heavy bands (and crisis text), and the
+ * Mood support floor (one frequent answer outranks a low total) is added on top.
+ */
+export function isSupportFirstResult(overallScore: number, classification: string): boolean {
+  const { answers, all } = parseStored(classification);
+  const wellbeing = { title: KNOWN_QUIZZES.wellbeing.title, maxScore: WELLBEING_MAX_SCORE };
+  // Checks crisis text in the stored answers, then the band, before it looks at anything else.
+  const gate = buildInsightInput(wellbeing, overallScore, answers);
+  if (!gate.ok && gate.reason === 'support') return true;
+  const scores = answers && typeof answers === 'object' ? (answers as { scores?: unknown }).scores : undefined;
+  if (scores && typeof scores === 'object' && needsSupportFloor(scores as Record<string, number>)) return true;
+  // A weak extra, not the main exclusion: the stored result only holds the app's own labels and
+  // numbers, never what the student typed elsewhere. hadRecentCrisisSignal is the real crisis check.
+  return collectStrings(all).some((t) => detectCrisis(t).isCrisis);
+}
+
+/**
+ * True when the student hit a TalkMindly crisis path recently (all keyed to the user): an unsaved
+ * crisis post or crisis profile bio (audit rows with the student as actor), an auto-flag or crisis
+ * escalation of one of their posts, or one of their posts the moderation code counts as
+ * crisis-flagged. WriteMindly chat stores no crisis signal (crisis messages are not saved), so it
+ * cannot be checked. Recall wins: a failed lookup counts as a hit.
+ */
+export async function hadRecentCrisisSignal(userId: string, now: Date): Promise<boolean> {
+  try {
+    const since = new Date(now.getTime() - QUIZ_NUDGE_CRISIS_LOOKBACK_MS);
+    const direct = await prisma.auditLog.findFirst({
+      where: { actorId: userId, action: { in: [TALK_UNSAVED_CRISIS_ACTION, TALK_PROFILE_CRISIS_ACTION] }, createdAt: { gte: since } },
+      select: { id: true },
+    });
+    if (direct) return true;
+    const [notes, replies] = await Promise.all([
+      prisma.talkNote.findMany({
+        where: { userId },
+        select: { id: true, content: true, status: true, moderationReason: true, isReported: true, createdAt: true },
+      }),
+      prisma.talkReply.findMany({
+        where: { userId },
+        select: { id: true, content: true, status: true, moderationReason: true, createdAt: true },
+      }),
+    ]);
+    const postIds = [...notes.map((x) => x.id), ...replies.map((x) => x.id)];
+    if (postIds.length === 0) return false;
+    const flaggedRow = await prisma.auditLog.findFirst({
+      where: { targetId: { in: postIds }, action: { in: [TALK_AUTO_FLAG_ACTION, TALK_ESCALATE_ACTIONS.crisis] }, createdAt: { gte: since } },
+      select: { id: true },
+    });
+    if (flaggedRow) return true;
+    const recentNotes = notes.filter((x) => x.createdAt >= since);
+    const recentReplies = replies.filter((x) => x.createdAt >= since);
+    if (recentNotes.length && (await crisisFlaggedIds('TalkNote', recentNotes)).size > 0) return true;
+    if (recentReplies.length && (await crisisFlaggedIds('TalkReply', recentReplies)).size > 0) return true;
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** Quiz rows that are the Wellbeing check-in (canonical title or an older alias). */
@@ -67,27 +138,52 @@ export async function runQuizNudges(now: Date = new Date()): Promise<QuizNudgeOu
     if (quizIds.length === 0) return outcomes;
 
     const due = now.getTime() - QUIZ_NUDGE_DELAY_MS;
-    const candidates = await prisma.quizResult.findMany({
-      where: {
-        quizId: { in: quizIds },
-        completedAt: { gt: new Date(due - QUIZ_NUDGE_CATCH_UP_MS), lte: new Date(due) },
-        user: { role: 'STUDENT', deletedAt: null, notificationPreference: { is: { quizNudges: true } } },
-      },
-      select: {
-        id: true,
-        userId: true,
-        completedAt: true,
-        overallScore: true,
-        classification: true,
-        user: { select: { timezone: true, notificationPreference: true } },
-      },
-      orderBy: { completedAt: 'asc' },
-      take: BATCH,
-    });
-
-    for (const r of candidates) {
-      const status = await consider(r, quizIds, now);
-      outcomes.push({ resultId: r.id, status });
+    const from = new Date(due - QUIZ_NUDGE_CATCH_UP_MS);
+    const to = new Date(due);
+    // Page through every due, unclaimed result (keyset on completedAt, id). Claimed ones are left
+    // out in SQL, and excluded or deferred ones never stall the pass: the cursor moves past them.
+    let cursor: { at: Date; id: string } | null = null;
+    for (;;) {
+      const after: Prisma.Sql = cursor
+        ? Prisma.sql`AND (qr."completedAt", qr."id") > (${cursor.at}, ${cursor.id})`
+        : Prisma.empty;
+      const page: { id: string; completedAt: Date }[] = await prisma.$queryRaw`
+        SELECT qr."id", qr."completedAt"
+        FROM "QuizResult" qr
+        JOIN "User" u ON u."id" = qr."userId"
+        JOIN "NotificationPreference" p ON p."userId" = qr."userId"
+        WHERE qr."quizId" IN (${Prisma.join(quizIds)})
+          AND qr."completedAt" > ${from} AND qr."completedAt" <= ${to}
+          AND u."role" = 'STUDENT' AND u."deletedAt" IS NULL
+          AND p."quizNudges" = true
+          AND NOT EXISTS (
+            SELECT 1 FROM "Notification" n
+            WHERE n."userId" = qr."userId" AND n."dedupeKey" = 'quiz_nudge:' || qr."id"
+          )
+          ${after}
+        ORDER BY qr."completedAt" ASC, qr."id" ASC
+        LIMIT ${BATCH}`;
+      if (page.length === 0) break;
+      const rows = await prisma.quizResult.findMany({
+        where: { id: { in: page.map((x) => x.id) } },
+        select: {
+          id: true,
+          userId: true,
+          completedAt: true,
+          overallScore: true,
+          classification: true,
+          user: { select: { timezone: true, notificationPreference: true } },
+        },
+      });
+      const byId = new Map(rows.map((x) => [x.id, x]));
+      for (const { id } of page) {
+        const r = byId.get(id);
+        if (!r) continue; // deleted in between
+        outcomes.push({ resultId: r.id, status: await consider(r, quizIds, now) });
+      }
+      if (page.length < BATCH) break;
+      const last = page[page.length - 1];
+      cursor = { at: last.completedAt, id: last.id };
     }
   } catch (e: any) {
     console.error('[QuizNudge Error]:', e?.code || e?.name);
@@ -119,7 +215,8 @@ async function consider(
       select: { id: true },
     });
     if (retaken) return 'RETAKEN';
-    if (bandFor(r.overallScore).id === 'heavy' || storedTextIsCrisis(r.classification)) return 'EXCLUDED_SUPPORT';
+    if (isSupportFirstResult(r.overallScore, r.classification)) return 'EXCLUDED_SUPPORT';
+    if (await hadRecentCrisisSignal(r.userId, now)) return 'EXCLUDED_CRISIS';
 
     // Defer (leave unclaimed) during quiet hours or once the day's cap is used.
     const tz = pushTimeZone(pref.timezone, r.user.timezone);
