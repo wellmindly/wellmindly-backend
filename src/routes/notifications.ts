@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
-import { isValidTimeZone } from '../lib/localDay';
+import { isValidTimeZone, isUtcAlias } from '../lib/localDay';
 import { PREFERENCE_DEFAULTS } from '../lib/notificationDefaults';
 
 export { PREFERENCE_DEFAULTS };
@@ -103,9 +103,12 @@ export async function removeAllDeviceTokens(userId: string): Promise<number> {
  * Fills in the push timezone from the device when the student has not set one: NotificationPreference
  * .timezone null means "not chosen" (PATCH /preferences sets it; sending null there hands it back to
  * the device). Creates the preference row with its defaults if there is none. Never overwrites a
- * zone that is already set. Returns whether the zone was stored.
+ * zone that is already set. A UTC alias (UTC, Etc/UTC, GMT, Etc/GMT, ...) is never adopted: emulators
+ * and webviews report it, and once stored it would stick and block the student's real zone later.
+ * Returns whether the zone was stored.
  */
 export async function adoptDeviceTimeZone(userId: string, timezone: string): Promise<boolean> {
+  if (isUtcAlias(timezone)) return false;
   try {
     await prisma.notificationPreference.create({ data: { userId, timezone } });
     return true;
