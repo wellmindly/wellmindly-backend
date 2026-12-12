@@ -95,25 +95,29 @@ export async function hadRecentCrisisSignal(userId: string, now: Date): Promise<
       select: { id: true },
     });
     if (direct) return true;
-    const [notes, replies] = await Promise.all([
-      prisma.talkNote.findMany({
-        where: { userId },
-        select: { id: true, content: true, status: true, moderationReason: true, isReported: true, createdAt: true },
-      }),
-      prisma.talkReply.findMany({
-        where: { userId },
-        select: { id: true, content: true, status: true, moderationReason: true, createdAt: true },
-      }),
+    // Ids only, all time: an old post can be escalated recently.
+    const [noteIds, replyIds] = await Promise.all([
+      prisma.talkNote.findMany({ where: { userId }, select: { id: true } }),
+      prisma.talkReply.findMany({ where: { userId }, select: { id: true } }),
     ]);
-    const postIds = [...notes.map((x) => x.id), ...replies.map((x) => x.id)];
+    const postIds = [...noteIds.map((x) => x.id), ...replyIds.map((x) => x.id)];
     if (postIds.length === 0) return false;
     const flaggedRow = await prisma.auditLog.findFirst({
       where: { targetId: { in: postIds }, action: { in: [TALK_AUTO_FLAG_ACTION, TALK_ESCALATE_ACTIONS.crisis] }, createdAt: { gte: since } },
       select: { id: true },
     });
     if (flaggedRow) return true;
-    const recentNotes = notes.filter((x) => x.createdAt >= since);
-    const recentReplies = replies.filter((x) => x.createdAt >= since);
+    // Content only for the last 14 days.
+    const [recentNotes, recentReplies] = await Promise.all([
+      prisma.talkNote.findMany({
+        where: { userId, createdAt: { gte: since } },
+        select: { id: true, content: true, status: true, moderationReason: true, isReported: true },
+      }),
+      prisma.talkReply.findMany({
+        where: { userId, createdAt: { gte: since } },
+        select: { id: true, content: true, status: true, moderationReason: true },
+      }),
+    ]);
     if (recentNotes.length && (await crisisFlaggedIds('TalkNote', recentNotes)).size > 0) return true;
     if (recentReplies.length && (await crisisFlaggedIds('TalkReply', recentReplies)).size > 0) return true;
     return false;
@@ -215,13 +219,16 @@ async function consider(
       select: { id: true },
     });
     if (retaken) return 'RETAKEN';
-    if (isSupportFirstResult(r.overallScore, r.classification)) return 'EXCLUDED_SUPPORT';
-    if (await hadRecentCrisisSignal(r.userId, now)) return 'EXCLUDED_CRISIS';
 
-    // Defer (leave unclaimed) during quiet hours or once the day's cap is used.
+    // Defer (leave unclaimed) during quiet hours or once the day's cap is used. These cheap checks
+    // run first: a deferral never sends, and the exclusions below are evaluated again on the tick
+    // that would actually send, so they still win then.
     const tz = pushTimeZone(pref.timezone, r.user.timezone);
     if (inQuietHours(now, tz, pref.quietHoursStart, pref.quietHoursEnd)) return 'DEFERRED_QUIET_HOURS';
     if ((await pushesToday(r.userId, tz, now)) >= MAX_PUSHES_PER_DAY) return 'DEFERRED_DAILY_CAP';
+
+    if (isSupportFirstResult(r.overallScore, r.classification)) return 'EXCLUDED_SUPPORT';
+    if (await hadRecentCrisisSignal(r.userId, now)) return 'EXCLUDED_CRISIS';
 
     return (await pushToStudent(r.userId, 'quiz_nudge', key, now)) ?? 'FAILED';
   } catch (e: any) {
