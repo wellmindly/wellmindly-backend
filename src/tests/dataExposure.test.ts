@@ -33,6 +33,17 @@ describe('GET /api/v1/students/sessions/me', () => {
     expect(args.include.counselor.select.phone).toBeUndefined();
     expect(args.include.counselor.select.user.select).toEqual({ firstName: true, lastName: true });
   });
+
+  it('carries the server clock as meta.serverTime (ISO), next to the unchanged data array', async () => {
+    const before = Date.now();
+    const res = await request(app).get('/api/v1/students/sessions/me').set('Authorization', `Bearer ${studentToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ success: true, data: [], meta: { serverTime: expect.any(String) } });
+    const t = res.body.meta.serverTime;
+    expect(t).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(Date.parse(t)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(t)).toBeLessThanOrEqual(Date.now());
+  });
 });
 
 describe('admin quiz results', () => {

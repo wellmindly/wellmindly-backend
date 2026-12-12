@@ -1081,6 +1081,7 @@ const COUNSELOR_SESSION_SELECT = {
 
 /**
  * GET /api/v1/counselors/me/sessions
+ * `meta.serverTime` (ISO): the server's clock, for join-window labels that do not trust the device clock.
  */
 router.get('/me/sessions', async (req: AuthenticatedRequest, res: Response) => {
   const profile = await prisma.counselorProfile.findUnique({
@@ -1144,7 +1145,7 @@ router.get('/me/sessions', async (req: AuthenticatedRequest, res: Response) => {
       : s.meetingLink || null,
   }));
 
-  sendSuccess(res, enrichedSessions);
+  sendSuccess(res, enrichedSessions, 200, { serverTime: new Date().toISOString() });
 });
 
 /**
