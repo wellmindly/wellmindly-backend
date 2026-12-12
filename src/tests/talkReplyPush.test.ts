@@ -33,6 +33,21 @@ vi.mock('../services/pushSender', async (orig) => {
   };
 });
 
+// Every pushTalkReply the routes fire (`void pushTalkReply(...)`) is recorded, so a test can wait for
+// all of them to finish instead of sleeping a fixed time.
+const inFlight = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock('../services/talkPushes', async (orig) => {
+  const real = await orig<typeof import('../services/talkPushes')>();
+  return {
+    ...real,
+    pushTalkReply: (...args: Parameters<typeof real.pushTalkReply>) => {
+      const p = real.pushTalkReply(...args);
+      inFlight.push(p);
+      return p;
+    },
+  };
+});
+
 import prisma from '../lib/prisma';
 import app from '../app';
 import { signToken } from '../lib/jwt';
@@ -66,7 +81,10 @@ const mkNote = (userId: string, extra: Record<string, unknown> = {}) =>
 const reply = (auth: Record<string, string>, noteId: string, content = 'Same here, you are not alone.') =>
   request(app).post(`/api/talk/notes/${noteId}/replies`).set(auth).send({ content });
 const talkRows = (userId: string) => prisma.notification.findMany({ where: { userId, type: 'talk_reply' } });
-const settle = () => new Promise((r) => setTimeout(r, 250));
+/** Waits until every push attempt fired so far has finished (no fixed sleep). */
+const settle = async () => {
+  while (inFlight.length) await Promise.allSettled(inFlight.splice(0));
+};
 const waitRows = (userId: string, count: number) =>
   vi.waitFor(async () => expect(await talkRows(userId)).toHaveLength(count), { timeout: 3000, interval: 25 });
 
@@ -85,6 +103,7 @@ afterAll(async () => {
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 });
 beforeEach(() => {
+  inFlight.length = 0;
   safety.outcome = 'safe';
   pushControl.throwIt = false;
   fcmSent = [];
@@ -104,7 +123,7 @@ describe('TalkMindly reply push', () => {
     const [row] = await talkRows(author.id);
     expect(row.title).toBe('New reply in TalkMindly');
     expect(row.message).not.toContain('Same here');
-    await vi.waitFor(() => expect(fcmSent).toHaveLength(1));
+    await vi.waitFor(() => expect(fcmSent).toHaveLength(1), { timeout: 3000, interval: 25 });
     expect(fcmSent[0]).toMatchObject({ title: 'New reply in TalkMindly', data: { kind: 'talk_reply', route: '/dashboard?tab=talkmindly' } });
     expect(await talkRows(other.id)).toHaveLength(0);
   });
@@ -116,6 +135,11 @@ describe('TalkMindly reply push', () => {
     const n2 = await mkNote(author.id);
     const results = await Promise.all([reply(others[0].auth, n1.id), reply(others[1].auth, n2.id), reply(others[2].auth, n1.id)]);
     for (const r of results) expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await vi.waitFor(async () => {
+      expect(await talkRows(author.id)).toHaveLength(1);
+      expect(fcmSent).toHaveLength(1);
+    }, { timeout: 3000, interval: 25 });
+    // All three attempts have finished: still exactly one row and one send (a second would fail here).
     await settle();
     expect(await talkRows(author.id)).toHaveLength(1);
     expect(fcmSent).toHaveLength(1);
@@ -287,6 +311,7 @@ describe('TalkMindly reply push', () => {
     const note = await mkNote(author.id);
     await reply(other.auth, note.id);
     await waitRows(author.id, 1);
+    await settle();
     expect((await talkRows(author.id))[0].pushStatus).toBe('SKIPPED_PREFERENCE');
     expect(fcmSent).toHaveLength(0);
   });

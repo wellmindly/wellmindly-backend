@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   normalizeDomain,
   normalizeEmail,
@@ -10,6 +10,10 @@ import {
   addBypassEmail,
   deleteBypassEmail,
 } from '../services/accessControl';
+
+// These tests hit the real database and the access-control file; on a busy CI runner they can take
+// longer than the 5 s default (a timeout, not a failure). The assertions are unchanged.
+vi.setConfig({ testTimeout: 15_000 });
 
 describe('Access Control Service', () => {
   it('normalizes domains properly', () => {

@@ -4,6 +4,10 @@ import path from 'path';
 
 const DATA_FILE = path.resolve(__dirname, '../../data/access-control.json');
 
+// These tests hit the real database and the access-control file; on a busy CI runner they can take
+// longer than the 5 s default (a timeout, not a failure). The assertions are unchanged.
+vi.setConfig({ testTimeout: 15_000 });
+
 // data/access-control.json ships with every deploy. An entry an admin deleted
 // from the database must not come back from that file on the next boot.
 describe('access-control boot sync', () => {

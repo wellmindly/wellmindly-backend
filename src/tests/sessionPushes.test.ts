@@ -8,15 +8,20 @@ vi.mock('../utils/mailer', async (orig) => ({
   ...(await orig<typeof import('../utils/mailer')>()),
   sendEmail: vi.fn().mockResolvedValue(true),
 }));
-const pushControl = vi.hoisted(() => ({ throwIt: false, calls: [] as { userId: string; kind: string; dedupeKey: string }[] }));
+const pushControl = vi.hoisted(() => ({
+  throwIt: false,
+  calls: [] as { userId: string; kind: string; dedupeKey: string }[],
+  pending: [] as Promise<unknown>[], // every sendPush started, so a test can wait for them to finish
+}));
 vi.mock('../services/pushSender', async (orig) => {
   const real = await orig<typeof import('../services/pushSender')>();
   return {
     ...real,
-    sendPush: vi.fn(async (input: Parameters<typeof real.sendPush>[0]) => {
+    sendPush: vi.fn((input: Parameters<typeof real.sendPush>[0]) => {
       pushControl.calls.push({ userId: input.userId, kind: input.kind, dedupeKey: input.dedupeKey });
-      if (pushControl.throwIt) throw new Error('push exploded');
-      return real.sendPush(input);
+      const p = pushControl.throwIt ? Promise.reject(new Error('push exploded')) : real.sendPush(input);
+      pushControl.pending.push(p.catch(() => undefined));
+      return p;
     }),
   };
 });
@@ -32,6 +37,21 @@ vi.mock('../services/bookingService', async (orig) => {
         include: { counselor: { include: { user: true } }, student: true },
       })
     ),
+  };
+});
+
+// Every pushSessionToStudent the routes fire (`void pushSessionToStudent(...)`) is recorded, so a test
+// can wait for all of them to finish instead of sleeping a fixed time.
+const sessionInFlight = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock('../services/sessionPushes', async (orig) => {
+  const real = await orig<typeof import('../services/sessionPushes')>();
+  return {
+    ...real,
+    pushSessionToStudent: (...args: Parameters<typeof real.pushSessionToStudent>) => {
+      const p = real.pushSessionToStudent(...args);
+      sessionInFlight.push(p);
+      return p;
+    },
   };
 });
 
@@ -94,10 +114,19 @@ afterAll(async () => {
   await prisma.user.deleteMany({ where: { id: { in: Object.values(ids) } } });
 });
 
+/** Waits until every session push started so far, and every sendPush, has finished. */
+async function settlePushes() {
+  while (sessionInFlight.length || pushControl.pending.length) {
+    await Promise.allSettled([...sessionInFlight.splice(0), ...pushControl.pending.splice(0)]);
+  }
+}
+
 beforeEach(() => {
+  sessionInFlight.length = 0;
   queued.mockClear();
   pushControl.throwIt = false;
   pushControl.calls = [];
+  pushControl.pending = [];
   fcmSent = [];
   setFcmClientForTests(fake);
   base += 7 * 24 * 60 * MIN;
@@ -220,7 +249,8 @@ describe('booked, cancelled and moved', () => {
       .send({ counselorId: counselorProfileId, startTime: new Date(start).toISOString(), endTime: new Date(start + 60 * MIN).toISOString() });
     expect(res.status).toBe(201);
     await waitRows(sessionDedupeKey.booked(res.body.data.id));
-    expect(fcmSent.filter((m) => m.data.kind === 'session_booked')).toHaveLength(1);
+    // The Notification row is written before the FCM send, so wait for the send too.
+    await vi.waitFor(() => expect(fcmSent.filter((m) => m.data.kind === 'session_booked')).toHaveLength(1), { timeout: 3000, interval: 25 });
   });
 
   it('booking still succeeds when the push throws', async () => {
@@ -249,6 +279,7 @@ describe('booked, cancelled and moved', () => {
     const s2 = await makeSession(base + 24 * 60 * MIN);
     await request(app).patch(`/api/v1/counselors/me/sessions/${s2.id}/status`).set('Authorization', `Bearer ${tok.counselor}`).send({ status: 'CANCELLED_BY_COUNSELOR' });
     await waitRows(sessionDedupeKey.cancelled(s2.id));
+    await settlePushes(); // the row is written before the FCM send
     expect(fcmSent.filter((m) => m.data.kind === 'session_changed')).toHaveLength(1);
   });
 
@@ -258,7 +289,8 @@ describe('booked, cancelled and moved', () => {
     expect((await cancel()).status).toBe(200);
     await waitRows(sessionDedupeKey.cancelled(s.id));
     expect((await cancel()).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 200));
+    // Wait for any push the second cancel started to finish (no fixed sleep).
+    await settlePushes();
     expect(await rowsFor(ids.student, sessionDedupeKey.cancelled(s.id))).toHaveLength(1);
     expect(fcmSent.filter((m) => m.data.kind === 'session_changed')).toHaveLength(1);
   });
