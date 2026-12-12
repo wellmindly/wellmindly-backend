@@ -325,6 +325,33 @@ describe('deferral', () => {
     expect(statusOf(await runQuizNudges(dueAt(base)), r2.id)).toBe('DEFERRED_QUIET_HOURS');
   });
 
+  it('a deferred candidate does not run the support or crisis checks', async () => {
+    const u = await mkStudent({ pref: { quietHoursStart: '11:00', quietHoursEnd: '13:00' } });
+    const r = await mkResult(u.id, base);
+    const audit = vi.spyOn(prisma.auditLog, 'findFirst');
+    const notes = vi.spyOn(prisma.talkNote, 'findMany');
+    try {
+      expect(statusOf(await runQuizNudges(dueAt(base)), r.id)).toBe('DEFERRED_QUIET_HOURS');
+      expect(audit).not.toHaveBeenCalled();
+      expect(notes).not.toHaveBeenCalled();
+    } finally {
+      audit.mockRestore();
+      notes.mockRestore();
+    }
+  });
+
+  it('a crisis exclusion still wins on the tick that would otherwise send', async () => {
+    const u = await mkStudent({ pref: { quietHoursStart: '11:00', quietHoursEnd: '13:00' } });
+    const r = await mkResult(u.id, base);
+    await prisma.auditLog.create({
+      data: { actorId: u.id, action: 'TALK_CRISIS_UNSAVED', targetEntity: 'User', targetId: u.id, details: { qa: tag }, createdAt: new Date(base + 5 * DAY) } as any,
+    });
+    expect(statusOf(await runQuizNudges(dueAt(base)), r.id)).toBe('DEFERRED_QUIET_HOURS'); // 12:01, quiet
+    expect(statusOf(await runQuizNudges(new Date(base + QUIZ_NUDGE_DELAY_MS + 61 * 60_000)), r.id)).toBe('EXCLUDED_CRISIS'); // 13:01
+    expect(await rows(u.id)).toHaveLength(0);
+    expect(fcmSent).toHaveLength(0);
+  });
+
   it('a used-up daily cap defers it to the next day', async () => {
     const u = await mkStudent();
     const r = await mkResult(u.id, base);
