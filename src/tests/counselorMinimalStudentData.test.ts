@@ -72,6 +72,18 @@ describe('counselor student-data minimisation', () => {
     expect(s.meetingLink).toContain('meet.jit.si/room');
   });
 
+  it('/me/sessions carries the server clock as meta.serverTime (ISO)', async () => {
+    const before = Date.now();
+    const res = await get('/api/v1/counselors/me/sessions');
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.data)).toBe(true);
+    expect(Object.keys(res.body.meta)).toEqual(['serverTime']);
+    const t = res.body.meta.serverTime;
+    expect(t).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(Date.parse(t)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(t)).toBeLessThanOrEqual(Date.now());
+  });
+
   it('/timeline has no email, answers or duplicated studentId', async () => {
     const res = await get('/api/v1/counselors/me/students/stu-1/timeline');
     expect(res.status).toBe(200);

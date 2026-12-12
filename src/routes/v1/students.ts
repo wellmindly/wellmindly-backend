@@ -219,7 +219,8 @@ router.post('/sessions/book', async (req: AuthenticatedRequest, res: Response) =
 
 /**
  * GET /api/v1/students/sessions/me
- * List student's booked sessions
+ * List student's booked sessions. `meta.serverTime` (ISO) is the server's clock when the list was
+ * built, so the app can show "Join opens at" from server time rather than the device clock (C-16).
  */
 router.get('/sessions/me', async (req: AuthenticatedRequest, res: Response) => {
   const student = req.user?.sub
@@ -257,7 +258,7 @@ router.get('/sessions/me', async (req: AuthenticatedRequest, res: Response) => {
       : s.meetingLink || null,
   }));
 
-  sendSuccess(res, enrichedSessions);
+  sendSuccess(res, enrichedSessions, 200, { serverTime: new Date().toISOString() });
 });
 
 /**
