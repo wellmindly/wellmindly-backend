@@ -4,6 +4,7 @@ import { escapeHtml } from './escapeHtml';
 import { buildJitsiMeetingLink } from './jitsi';
 import { formatEmailTime } from '../lib/emailTime';
 import { pushSessionToStudent, sessionDedupeKey } from '../services/sessionPushes';
+import { runQuizNudges } from '../services/quizNudges';
 
 const TICK_MS = 5 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
@@ -150,6 +151,9 @@ export function createReminderRunner() {
     } catch (err: any) {
       console.error('[ReminderScheduler Error]: feedback ask', err?.code || err?.name);
     }
+
+    // Opt-in quiz reminder 14 days after a Wellbeing check-in (services/quizNudges.ts). Never throws.
+    await runQuizNudges(now);
   }
 
   return {

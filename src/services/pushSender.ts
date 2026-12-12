@@ -47,7 +47,8 @@ export const PUSH_TEMPLATES = {
   session_feedback: { group: 'sessionReminders', priority: false, route: SESSIONS, title: 'How did your session go?', body: 'Tell us in a minute. It helps us improve.' },
   talk_reply: { group: 'talkReplies', priority: false, route: '/dashboard?tab=talkmindly', title: 'New reply in TalkMindly', body: 'Someone replied to your post.' },
   daily_checkin: { group: 'dailyCheckIn', priority: false, route: '/dashboard?tab=checkin', title: 'Daily check-in', body: 'How are you doing today? It takes a few seconds.' },
-  quiz_nudge: { group: 'quizNudges', priority: false, route: '/dashboard?tab=discover', title: 'Time for a fresh check?', body: 'It has been a couple of weeks. Retake a quiz when you have a few minutes.' },
+  // 14 days after a Wellbeing check-in (N-04b); opens the check-in directly (?tab=phq9 is the app's shorthand).
+  quiz_nudge: { group: 'quizNudges', priority: false, route: '/dashboard?tab=phq9', title: 'A quick check-in is ready', body: 'Two weeks on: see how things compare.' },
 } as const satisfies Record<string, PushTemplate>;
 
 export type PushKind = keyof typeof PUSH_TEMPLATES;
@@ -88,6 +89,17 @@ export interface SendPushResult {
 // Refuse at load time if anyone ever edits a template into crisis wording.
 for (const [kind, t] of Object.entries(PUSH_TEMPLATES)) {
   if (isCrisisText(`${t.title} ${t.body}`)) throw new Error(`Push template ${kind} contains crisis wording`);
+}
+
+/** The timezone pushes are judged in: the preference's, else the account's (UTC when unset). */
+export function pushTimeZone(prefTimezone: string | null | undefined, userTimezone: string | null | undefined): string {
+  return isValidTimeZone(prefTimezone) ? prefTimezone : resolveTimeZone(userTimezone);
+}
+
+/** Pushes that reached a device in the user's local day containing `now` (what the cap counts). */
+export async function pushesToday(userId: string, tz: string, now: Date): Promise<number> {
+  const { start, end } = localDayBounds(now, tz);
+  return prisma.notification.count({ where: { userId, pushedAt: { gte: start, lt: end } } });
 }
 
 const hhmmToMinutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
@@ -141,7 +153,7 @@ export async function sendPush(input: SendPushInput): Promise<SendPushResult> {
     return r;
   }
   const pref = { ...PREFERENCE_DEFAULTS, ...(user.notificationPreference ?? {}) };
-  const tz = isValidTimeZone(pref.timezone) ? pref.timezone : resolveTimeZone(user.timezone);
+  const tz = pushTimeZone(pref.timezone, user.timezone);
   const client = getFcmClient();
 
   // Claim, decide and reserve a cap slot atomically per user.
