@@ -12,7 +12,7 @@ export { PREFERENCE_DEFAULTS };
  * Push notification registration and switches (mounted under /api/notifications).
  * BACKLOG N-01: storage and endpoints only. Nothing is sent from here; the sender is N-02.
  *
- *   PUT    /devices           register or refresh this install's push token
+ *   PUT    /devices           register or refresh this install's push token (and fill in the timezone)
  *   POST   /devices/remove    remove one token (the app calls this on logout)
  *   DELETE /devices           remove every token of the signed-in user
  *   GET    /preferences       read switches (defaults when never saved)
@@ -47,6 +47,9 @@ const registerSchema = z.strictObject({
   token: tokenSchema,
   platform: z.enum(['android', 'ios', 'web']),
   appVersion: z.string().trim().min(1).max(32).regex(/^[A-Za-z0-9.+\- ()]+$/).nullable().optional(),
+  // The device's IANA zone (N-05a). Checked with isValidTimeZone below, like PATCH /preferences; an
+  // unusable value is ignored rather than refused, so an odd zone never blocks push registration.
+  timezone: z.unknown().optional(),
 });
 
 const removeSchema = z.strictObject({ token: tokenSchema });
@@ -96,7 +99,24 @@ export async function removeAllDeviceTokens(userId: string): Promise<number> {
   return count;
 }
 
-/** PUT /api/notifications/devices  { token, platform, appVersion? } */
+/**
+ * Fills in the push timezone from the device when the student has not set one: NotificationPreference
+ * .timezone null means "not chosen" (PATCH /preferences sets it; sending null there hands it back to
+ * the device). Creates the preference row with its defaults if there is none. Never overwrites a
+ * zone that is already set. Returns whether the zone was stored.
+ */
+export async function adoptDeviceTimeZone(userId: string, timezone: string): Promise<boolean> {
+  try {
+    await prisma.notificationPreference.create({ data: { userId, timezone } });
+    return true;
+  } catch (e: any) {
+    if (e?.code !== 'P2002') throw e; // a row exists: fill in its zone only if it is still unset
+  }
+  const { count } = await prisma.notificationPreference.updateMany({ where: { userId, timezone: null }, data: { timezone } });
+  return count > 0;
+}
+
+/** PUT /api/notifications/devices  { token, platform, appVersion?, timezone? } */
 router.put('/devices', ...signedIn, writeLimiter, async (req: Request, res: Response) => {
   const userId = req.user!.sub;
   const body = registerSchema.safeParse(req.body ?? {});
@@ -135,7 +155,22 @@ router.put('/devices', ...signedIn, writeLimiter, async (req: Request, res: Resp
       await prisma.deviceToken.deleteMany({ where: { id: { in: stale.map((d) => d.id) }, userId } });
     }
 
-    res.status(200).json({ device });
+    // Only a valid zone counts; a missing one changes nothing (older apps).
+    const tz = body.data.timezone;
+    if (tz === undefined || tz === null) {
+      res.status(200).json({ device });
+      return;
+    }
+    let timezoneSaved = false;
+    if (isValidTimeZone(tz)) {
+      try {
+        timezoneSaved = await adoptDeviceTimeZone(userId, tz);
+      } catch (e: any) {
+        // The token is registered; a failed timezone write must not undo that.
+        console.error('Device timezone save failed:', e?.code || e?.name);
+      }
+    }
+    res.status(200).json({ device, timezoneSaved });
   } catch (e: any) {
     if (e?.code === 'P2003') {
       // Foreign key: the account behind this token no longer exists.

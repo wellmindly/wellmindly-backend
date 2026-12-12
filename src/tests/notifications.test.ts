@@ -144,6 +144,122 @@ describe('PUT /devices', () => {
   });
 });
 
+describe('PUT /devices with the device timezone (N-05a)', () => {
+  const pref = (who: string) => prisma.notificationPreference.findUnique({ where: { userId: ids[who] } });
+
+  it('stores the zone when the student has none, creating the preference row with defaults', async () => {
+    await mkUser('tz1');
+    const res = await register('tz1', { token: fcm('tz1'), platform: 'android', timezone: 'Asia/Kolkata' });
+    expect(res.status).toBe(200);
+    expect(res.body.timezoneSaved).toBe(true);
+    expect(res.body.device.token).toBeUndefined();
+    const row = await pref('tz1');
+    expect(row).toMatchObject({
+      timezone: 'Asia/Kolkata',
+      sessionReminders: PREFERENCE_DEFAULTS.sessionReminders,
+      talkReplies: PREFERENCE_DEFAULTS.talkReplies,
+      dailyCheckIn: PREFERENCE_DEFAULTS.dailyCheckIn,
+      quizNudges: PREFERENCE_DEFAULTS.quizNudges,
+      dailyReminderTime: PREFERENCE_DEFAULTS.dailyReminderTime,
+      quietHoursStart: PREFERENCE_DEFAULTS.quietHoursStart,
+      quietHoursEnd: PREFERENCE_DEFAULTS.quietHoursEnd,
+    });
+    // GET /preferences reflects it.
+    const got = await request(app).get('/api/notifications/preferences').set(as('tz1'));
+    expect(got.body.preferences.timezone).toBe('Asia/Kolkata');
+  });
+
+  it('fills in an existing row whose zone is unset, keeping its other switches', async () => {
+    await mkUser('tz2');
+    await prisma.notificationPreference.create({ data: { userId: ids.tz2, quizNudges: true, quietHoursStart: '23:00', quietHoursEnd: '07:00' } });
+    const res = await register('tz2', { token: fcm('tz2'), platform: 'ios', timezone: 'America/New_York' });
+    expect(res.body.timezoneSaved).toBe(true);
+    expect(await pref('tz2')).toMatchObject({ timezone: 'America/New_York', quizNudges: true, quietHoursStart: '23:00', quietHoursEnd: '07:00' });
+  });
+
+  it('never overwrites a zone the student chose, nor one already filled in', async () => {
+    await mkUser('tz3');
+    expect((await request(app).patch('/api/notifications/preferences').set(as('tz3')).send({ timezone: 'Europe/London' })).status).toBe(200);
+    const res = await register('tz3', { token: fcm('tz3'), platform: 'android', timezone: 'Asia/Tokyo' });
+    expect(res.status).toBe(200);
+    expect(res.body.timezoneSaved).toBe(false);
+    expect((await pref('tz3'))!.timezone).toBe('Europe/London');
+
+    // The first device zone sticks too: a later device in another zone does not move it.
+    await mkUser('tz4');
+    await register('tz4', { token: fcm('tz4a'), platform: 'android', timezone: 'Asia/Kolkata' });
+    const second = await register('tz4', { token: fcm('tz4b'), platform: 'web', timezone: 'Europe/Berlin' });
+    expect(second.body.timezoneSaved).toBe(false);
+    expect((await pref('tz4'))!.timezone).toBe('Asia/Kolkata');
+  });
+
+  it('after the student clears their zone (null), the device fills it in again', async () => {
+    await mkUser('tz5');
+    await request(app).patch('/api/notifications/preferences').set(as('tz5')).send({ timezone: 'Europe/London' });
+    await request(app).patch('/api/notifications/preferences').set(as('tz5')).send({ timezone: null });
+    const res = await register('tz5', { token: fcm('tz5'), platform: 'android', timezone: 'Asia/Kolkata' });
+    expect(res.body.timezoneSaved).toBe(true);
+    expect((await pref('tz5'))!.timezone).toBe('Asia/Kolkata');
+  });
+
+  it.each([['Mars/Olympus_Mons'], [''], ['x'.repeat(65)], [42], [{ zone: 'UTC' }]])(
+    'an unusable zone (%j) is ignored: the token is still registered and nothing is stored',
+    async (timezone) => {
+      const k = `tzbad${Math.random().toString(36).slice(2, 8)}`;
+      await mkUser(k);
+      const res = await register(k, { token: fcm(k), platform: 'android', timezone });
+      expect(res.status).toBe(200);
+      expect(res.body.timezoneSaved).toBe(false);
+      expect(await prisma.deviceToken.count({ where: { token: fcm(k) } })).toBe(1);
+      expect(await pref(k)).toBeNull();
+    }
+  );
+
+  it('without a timezone (older apps) the response and the preferences are unchanged', async () => {
+    await mkUser('tz6');
+    for (const body of [{ token: fcm('tz6'), platform: 'android' }, { token: fcm('tz6'), platform: 'android', timezone: null }]) {
+      const res = await register('tz6', body);
+      expect(res.status).toBe(200);
+      expect(Object.keys(res.body)).toEqual(['device']);
+    }
+    expect(await pref('tz6')).toBeNull();
+  });
+
+  it('two first registrations at once store the zone once and both succeed', async () => {
+    await mkUser('tz7');
+    const [a, b] = await Promise.all([
+      register('tz7', { token: fcm('tz7a'), platform: 'android', timezone: 'Asia/Kolkata' }),
+      register('tz7', { token: fcm('tz7b'), platform: 'ios', timezone: 'Asia/Kolkata' }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect([a.body.timezoneSaved, b.body.timezoneSaved].filter(Boolean)).toHaveLength(1);
+    expect((await pref('tz7'))!.timezone).toBe('Asia/Kolkata');
+  });
+
+  it('a failed timezone write does not fail the registration', async () => {
+    await mkUser('tz8');
+    const spy = vi.spyOn(prisma.notificationPreference, 'create').mockRejectedValueOnce(Object.assign(new Error('db down'), { code: 'P1001' }));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await register('tz8', { token: fcm('tz8'), platform: 'android', timezone: 'Asia/Kolkata' });
+      expect(res.status).toBe(200);
+      expect(res.body.timezoneSaved).toBe(false);
+      expect(await prisma.deviceToken.count({ where: { token: fcm('tz8') } })).toBe(1);
+    } finally {
+      spy.mockRestore();
+      err.mockRestore();
+    }
+  });
+
+  it('pushes are then judged in the stored zone', async () => {
+    const { pushTimeZone } = await import('../services/pushSender');
+    const row = await pref('tz1');
+    const user = await prisma.user.findUnique({ where: { id: ids.tz1 } });
+    expect(user!.timezone).toBe('UTC'); // the account default, never set by a student flow
+    expect(pushTimeZone(row!.timezone, user!.timezone)).toBe('Asia/Kolkata');
+  });
+});
+
 describe('removing tokens', () => {
   it("a user cannot remove someone else's token", async () => {
     await register('carol', { token: fcm('c1'), platform: 'android' });
