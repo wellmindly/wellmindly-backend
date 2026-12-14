@@ -21,6 +21,7 @@ import {
   removeFromPipeline,
   sendDocsRequestEmail,
 } from '../../services/counselorPipeline';
+import { expertiseFields } from '../../lib/expertiseAreas';
 
 const router = Router();
 
@@ -261,6 +262,7 @@ router.get('/counselors', async (req: AuthenticatedRequest, res: Response) => {
 
   const formattedCounselors = counselors.map((c) => ({
     ...c,
+    ...expertiseFields(c.specializations),
     avatarUrl: normalizeAvatarUrl(c.avatarUrl),
   }));
 
@@ -347,7 +349,7 @@ router.put('/counselors/:id/status', async (req: AuthenticatedRequest, res: Resp
     details: { status },
   });
 
-  sendSuccess(res, updated);
+  sendSuccess(res, { ...updated, ...expertiseFields(updated.specializations) });
 });
 
 /**

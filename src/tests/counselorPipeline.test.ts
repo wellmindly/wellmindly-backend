@@ -47,7 +47,7 @@ describe('Counselor applications vs directory sync', () => {
 
     const setup = await request(app)
       .post('/api/v1/counselors/setup-profile')
-      .send({ token, password: 'PipelinePass123!', credentials: 'M.A. Psychology' });
+      .send({ token, password: 'PipelinePass123!', credentials: 'M.A. Psychology', expertise: ['anxiety'] });
     expect(setup.status).toBe(201);
 
     expect(await inApplications()).toHaveLength(0);

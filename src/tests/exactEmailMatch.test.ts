@@ -84,7 +84,7 @@ describe('exact email / domain / nickname matching: _ and % are not wildcards', 
     await invite(at('su%x'), `t-${s}-su`);
     const res = await request(app)
       .post('/api/v1/counselors/setup-profile')
-      .send({ token: `t-${s}-su`, password: 'ExactPass123!', credentials: 'M.A.' });
+      .send({ token: `t-${s}-su`, password: 'ExactPass123!', credentials: 'M.A.', expertise: ['anxiety'] });
     expect(res.status).toBe(201);
     created.push(at('su%x'));
   });

@@ -31,6 +31,7 @@ import {
   resolvePipelineRecord,
   sendDocsRequestEmail,
 } from '../services/counselorPipeline';
+import { expertiseFields } from '../lib/expertiseAreas';
 
 const router = Router();
 
@@ -721,6 +722,7 @@ router.get('/coaches', async (_req: Request, res: Response) => {
     // skip it rather than answer the public page with a 500.
     const formatted = counselors.filter((c) => c.user != null).map((c) => {
       const name = `${c.user.firstName} ${c.user.lastName}`;
+      const expertise = expertiseFields(c.specializations);
       const init = `${c.user.firstName?.[0] || ''}${c.user.lastName?.[0] || ''}`.toUpperCase() || 'WC';
       const ratings = c.receivedFeedback?.map((f) => f.rating) || [];
       const totalReviews = ratings.length;
@@ -735,8 +737,8 @@ router.get('/coaches', async (_req: Request, res: Response) => {
         lastName: c.user.lastName,
         role: c.credentials ? `${c.credentials.split(',')[0]}` : 'Counselor',
         credentials: c.credentials,
-        specializations: c.specializations,
-        specs: c.specializations.slice(0, 3),
+        ...expertise,
+        specs: expertise.specializations.slice(0, 3),
         bio: c.bio,
         avatarUrl: normalizeAvatarUrl(c.avatarUrl),
         init,
