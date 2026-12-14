@@ -7,39 +7,33 @@ import {
   parseCredentials,
   parseSpecializations,
   MAX_SPECIALIZATIONS,
-  MAX_SPECIALIZATION_LENGTH,
   MAX_CREDENTIALS_LENGTH,
 } from '../lib/counselorProfileInput';
+import { EXPERTISE_AREAS } from '../lib/expertiseAreas';
 
-describe('parseSpecializations', () => {
-  it('treats missing as an empty list, never an invented default', () => {
-    expect(parseSpecializations(undefined)).toEqual({ ok: true, value: [] });
-    expect(parseSpecializations(null)).toEqual({ ok: true, value: [] });
-    expect(parseSpecializations([])).toEqual({ ok: true, value: [] });
-  });
+describe('parseSpecializations (expertise keys, C-24)', () => {
+  const keys = EXPERTISE_AREAS.map((a) => a.key);
 
-  it('trims entries and drops case-insensitive duplicates', () => {
-    expect(parseSpecializations(['  Anxiety ', 'Exam stress', 'anxiety'])).toEqual({
-      ok: true,
-      value: ['Anxiety', 'Exam stress'],
-    });
+  it('accepts 1 to 6 known keys and keeps their order', () => {
+    expect(parseSpecializations(['sleep', 'anxiety'])).toEqual({ ok: true, value: ['sleep', 'anxiety'] });
+    expect(parseSpecializations(keys.slice(0, MAX_SPECIALIZATIONS))).toEqual({ ok: true, value: keys.slice(0, 6) });
+    expect(MAX_SPECIALIZATIONS).toBe(6);
   });
 
   it.each([
-    ['a string', 'Anxiety'],
-    ['an object', { 0: 'Anxiety' }],
-    ['a non-string item', ['Anxiety', 3]],
-    ['a blank item', ['Anxiety', '   ']],
-    ['an over-long item', ['x'.repeat(MAX_SPECIALIZATION_LENGTH + 1)]],
-    ['too many items', Array.from({ length: MAX_SPECIALIZATIONS + 1 }, (_, i) => `Topic ${i}`)],
+    ['missing', undefined],
+    ['null', null],
+    ['an empty list', []],
+    ['a string', 'anxiety'],
+    ['an object', { 0: 'anxiety' }],
+    ['a non-string item', ['anxiety', 3]],
+    ['free text', ['Exam stress']],
+    ['a label instead of a key', ['Anxiety']],
+    ['a key in the wrong case', ['ANXIETY']],
+    ['a duplicate', ['anxiety', 'anxiety']],
+    ['seven keys', keys.slice(0, 7)],
   ])('rejects %s', (_label, input) => {
     expect(parseSpecializations(input).ok).toBe(false);
-  });
-
-  it('accepts the limits exactly', () => {
-    const many = Array.from({ length: MAX_SPECIALIZATIONS }, (_, i) => `Topic ${i}`);
-    expect(parseSpecializations(many)).toEqual({ ok: true, value: many });
-    expect(parseSpecializations(['x'.repeat(MAX_SPECIALIZATION_LENGTH)]).ok).toBe(true);
   });
 });
 
@@ -146,18 +140,21 @@ describe('counselor setup: no invented profile data', () => {
     expect(verify.body.data.credentials).toBe(long);
     const setup = await request(app)
       .post('/api/v1/counselors/setup-profile')
-      .send({ token: `t-${stamp}-long`, password: 'SetupPass123!', credentials: verify.body.data.credentials });
+      .send({ token: `t-${stamp}-long`, password: 'SetupPass123!', credentials: verify.body.data.credentials, expertise: ['anxiety'] });
     expect(setup.status).toBe(201);
   });
 
-  it('setup-profile rejects whitespace-only credentials and bad specializations without using the invite', async () => {
+  it('setup-profile rejects whitespace-only credentials and bad expertise without using the invite', async () => {
     const token = `t-${stamp}-blank`;
     await invite(blankEmail, token);
     for (const body of [
-      { credentials: '   ' },
-      { credentials: 'M.A.', specializations: 'Anxiety' },
-      { credentials: 'M.A.', specializations: ['Anxiety', ' '] },
-      { credentials: 'M.A.', specializations: ['x'.repeat(MAX_SPECIALIZATION_LENGTH + 1)] },
+      { credentials: '   ', expertise: ['anxiety'] },
+      { credentials: 'M.A.' }, // expertise is required: at least one area
+      { credentials: 'M.A.', expertise: [] },
+      { credentials: 'M.A.', specializations: 'anxiety' },
+      { credentials: 'M.A.', specializations: ['Anxiety'] }, // free text / labels are refused
+      { credentials: 'M.A.', expertise: ['anxiety', 'anxiety'] },
+      { credentials: 'M.A.', expertise: ['academic_stress', 'exam_anxiety', 'anxiety', 'low_mood', 'burnout', 'sleep', 'grief'] },
     ]) {
       const res = await request(app)
         .post('/api/v1/counselors/setup-profile')
@@ -170,54 +167,69 @@ describe('counselor setup: no invented profile data', () => {
     expect(await prisma.user.findUnique({ where: { email: blankEmail } })).toBeNull();
   });
 
-  it('setup-profile stores [] when specializations are missing, and trims credentials', async () => {
+  it('setup-profile stores the expertise keys in order, and trims credentials', async () => {
     const res = await request(app)
       .post('/api/v1/counselors/setup-profile')
-      .send({ token: `t-${stamp}-direct`, password: 'SetupPass123!', credentials: '  M.A. Counseling  ' });
+      .send({ token: `t-${stamp}-direct`, password: 'SetupPass123!', credentials: '  M.A. Counseling  ', expertise: ['sleep', 'exam_anxiety'] });
     expect(res.status).toBe(201);
     const user = await prisma.user.findUnique({ where: { email: directEmail }, include: { counselorProfile: true } });
-    expect(user?.counselorProfile?.specializations).toEqual([]);
+    expect(user?.counselorProfile?.specializations).toEqual(['sleep', 'exam_anxiety']);
     expect(user?.counselorProfile?.credentials).toBe('M.A. Counseling');
 
-    // The student booking list copes with an empty list.
+    // The student booking list shows keys with labels, and labels in the old field.
     const studentToken = signToken({ sub: 'qa-student', email: 'qa-student@example.test', role: 'STUDENT', universityId: null });
     const list = await request(app).get('/api/v1/students/counselors').set({ Authorization: `Bearer ${studentToken}` });
     expect(list.status).toBe(200);
-    const mine = (list.body.data as { id: string; specializations: string[] }[]).find((r) => r.id === user?.counselorProfile?.id);
-    expect(mine?.specializations).toEqual([]);
+    const mine = (list.body.data as { id: string; specializations: string[]; expertise: unknown }[]).find((r) => r.id === user?.counselorProfile?.id);
+    expect(mine?.expertise).toEqual([{ key: 'sleep', label: 'Sleep' }, { key: 'exam_anxiety', label: 'Exam anxiety' }]);
+    expect(mine?.specializations).toEqual(['Sleep', 'Exam anxiety']);
   });
 
-  it('setup-profile stores trimmed, de-duplicated specializations', async () => {
+  it('setup-profile also takes the keys under the older name `specializations`', async () => {
     const res = await request(app)
       .post('/api/v1/counselors/setup-profile')
-      .send({ token: `t-${stamp}-applied`, password: 'SetupPass123!', credentials: 'M.Phil.', specializations: [' Exam stress ', 'exam STRESS', 'Sleep'] });
+      .send({ token: `t-${stamp}-applied`, password: 'SetupPass123!', credentials: 'M.Phil.', specializations: ['anxiety', 'sleep'] });
     expect(res.status).toBe(201);
     const user = await prisma.user.findUnique({ where: { email: appliedEmail }, include: { counselorProfile: true } });
-    expect(user?.counselorProfile?.specializations).toEqual(['Exam stress', 'Sleep']);
+    expect(user?.counselorProfile?.specializations).toEqual(['anxiety', 'sleep']);
   });
 
   it('PUT /me/profile validates and trims the same way', async () => {
     const user = await prisma.user.findUnique({ where: { email: directEmail } });
     const counselorAuth = { Authorization: `Bearer ${signToken({ sub: user!.id, email: directEmail, role: 'COUNSELOR', universityId: null })}` };
 
-    for (const body of [{ credentials: '  ' }, { specializations: ['ok', ''] }, { specializations: 'Anxiety' }]) {
+    for (const body of [
+      { credentials: '  ' },
+      { expertise: [] },
+      { expertise: ['anxiety', ''] },
+      { specializations: 'anxiety' },
+      { specializations: ['Anxiety'] },
+      { expertise: ['anxiety', 'anxiety'] },
+      { expertise: ['academic_stress', 'exam_anxiety', 'anxiety', 'low_mood', 'burnout', 'sleep', 'grief'] },
+    ]) {
       const bad = await request(app).put('/api/v1/counselors/me/profile').set(counselorAuth).send(body);
-      expect(bad.status).toBe(400);
+      expect(bad.status, JSON.stringify(body)).toBe(400);
     }
 
     const ok = await request(app)
       .put('/api/v1/counselors/me/profile')
       .set(counselorAuth)
-      .send({ credentials: ' M.A. ', specializations: [' Anxiety ', 'anxiety'] });
+      .send({ credentials: ' M.A. ', expertise: ['grief', 'anxiety'] });
     expect(ok.status).toBe(200);
     expect(ok.body.data.credentials).toBe('M.A.');
-    expect(ok.body.data.specializations).toEqual(['Anxiety']);
+    expect(ok.body.data.expertise).toEqual([{ key: 'grief', label: 'Grief & loss' }, { key: 'anxiety', label: 'Anxiety' }]);
+    expect(ok.body.data.specializations).toEqual(['Grief & loss', 'Anxiety']);
 
     // Leaving both out changes neither.
     const untouched = await request(app).put('/api/v1/counselors/me/profile').set(counselorAuth).send({ bio: 'Hello' });
     expect(untouched.status).toBe(200);
-    expect(untouched.body.data.specializations).toEqual(['Anxiety']);
+    expect(untouched.body.data.expertise.map((e: { key: string }) => e.key)).toEqual(['grief', 'anxiety']);
     expect(untouched.body.data.credentials).toBe('M.A.');
+
+    // GET /me/profile has the same shape.
+    const me = await request(app).get('/api/v1/counselors/me/profile').set(counselorAuth);
+    expect(me.body.data.expertise).toEqual([{ key: 'grief', label: 'Grief & loss' }, { key: 'anxiety', label: 'Anxiety' }]);
+    expect(me.body.data.specializations).toEqual(['Grief & loss', 'Anxiety']);
   });
 
   it('approving an application for an existing counselor account adds no invented specializations', async () => {

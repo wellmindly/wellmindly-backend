@@ -9,6 +9,7 @@ import { queueEmail } from '../../utils/emailQueue';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { isStudentEligible } from '../../services/accessControl';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
+import { expertiseFields } from '../../lib/expertiseAreas';
 import { formatEmailTime } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
 import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
@@ -50,7 +51,7 @@ router.get('/counselors', async (req: AuthenticatedRequest, res: Response) => {
       userId: c.userId,
       name: `${c.user.firstName} ${c.user.lastName}`,
       credentials: c.credentials,
-      specializations: c.specializations,
+      ...expertiseFields(c.specializations),
       bio: c.bio,
       avatarUrl: normalizeAvatarUrl(c.avatarUrl),
       averageRating: avgRating,
@@ -104,7 +105,7 @@ router.get('/counselors/slots', async (req: AuthenticatedRequest, res: Response)
     return {
       counselorId: c.id,
       name: `${c.user.firstName} ${c.user.lastName}`,
-      specializations: c.specializations,
+      ...expertiseFields(c.specializations),
       availableSlotsCount: availableSlots.length,
       slots,
     };
@@ -173,7 +174,7 @@ router.post('/sessions/book', async (req: AuthenticatedRequest, res: Response) =
         counselor: {
           id: counselor.id,
           credentials: counselor.credentials,
-          specializations: counselor.specializations,
+          ...expertiseFields(counselor.specializations),
           avatarUrl: normalizeAvatarUrl(counselor.avatarUrl),
           user: { firstName: counselor.user.firstName, lastName: counselor.user.lastName },
         },

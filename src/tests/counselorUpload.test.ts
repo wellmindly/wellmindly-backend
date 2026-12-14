@@ -110,7 +110,7 @@ describe('Counselor Profile Picture Upload & Serving End-to-End', () => {
         token,
         password: 'Password123!',
         credentials: 'Ph.D. Clinical Psychology',
-        specializations: ['Stress', 'Anxiety'],
+        expertise: ['academic_stress', 'anxiety'],
         bio: 'Compassionate counselor bio',
         phone: '+1 555-0199',
         timezone: 'UTC',
