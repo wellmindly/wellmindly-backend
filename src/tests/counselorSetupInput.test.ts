@@ -58,8 +58,9 @@ describe('counselor setup: no invented profile data', () => {
   const underscoreEmail = `qa_u.${stamp}@example.test`;
   const percentEmail = `qa%p.${stamp}@example.test`;
   const longEmail = `setup.long.${stamp}@example.test`;
+  const legacyEmail = `setup.legacy.${stamp}@example.test`;
   const nearMisses = [`qaxu.${stamp}@example.test`, `qa%p.${stamp}@examplextest`, `qazzp.${stamp}@example.test`, `qa_p.${stamp}@example.test`];
-  const emails = [appliedEmail, directEmail, blankEmail, existingEmail, underscoreEmail, percentEmail, longEmail, ...nearMisses];
+  const emails = [appliedEmail, directEmail, blankEmail, existingEmail, underscoreEmail, percentEmail, longEmail, legacyEmail, ...nearMisses];
   const auth: Record<string, string> = {};
   const future = () => new Date(Date.now() + 86_400_000);
 
@@ -152,7 +153,9 @@ describe('counselor setup: no invented profile data', () => {
       { credentials: 'M.A.' }, // expertise is required: at least one area
       { credentials: 'M.A.', expertise: [] },
       { credentials: 'M.A.', specializations: 'anxiety' },
-      { credentials: 'M.A.', specializations: ['Anxiety'] }, // free text / labels are refused
+      { credentials: 'M.A.', specializations: [] },
+      { credentials: 'M.A.', specializations: ['CBT', 'Stress Management'] }, // nothing maps
+      { credentials: 'M.A.', expertise: ['Anxiety'] }, // `expertise` takes keys only
       { credentials: 'M.A.', expertise: ['anxiety', 'anxiety'] },
       { credentials: 'M.A.', expertise: ['academic_stress', 'exam_anxiety', 'anxiety', 'low_mood', 'burnout', 'sleep', 'grief'] },
     ]) {
@@ -194,6 +197,43 @@ describe('counselor setup: no invented profile data', () => {
     expect(user?.counselorProfile?.specializations).toEqual(['anxiety', 'sleep']);
   });
 
+  it('setup-profile from the older portal: free text that maps is stored as keys (transition)', async () => {
+    const token = `t-${stamp}-legacy`;
+    await invite(legacyEmail, token);
+    const res = await request(app)
+      .post('/api/v1/counselors/setup-profile')
+      .send({ token, password: 'SetupPass123!', credentials: 'M.A.', specializations: ['Depression', 'CBT', ' anxiety '] });
+    expect(res.status).toBe(201);
+    const user = await prisma.user.findUnique({ where: { email: legacyEmail }, include: { counselorProfile: true } });
+    expect(user?.counselorProfile?.specializations).toEqual(['low_mood', 'anxiety']);
+  });
+
+  it('PUT /me/profile from the older portal: a bio-only save sending the labels back keeps the areas (transition)', async () => {
+    const user = await prisma.user.findUnique({ where: { email: legacyEmail } });
+    const counselorAuth = { Authorization: `Bearer ${signToken({ sub: user!.id, email: legacyEmail, role: 'COUNSELOR', universityId: null })}` };
+    const me = await request(app).get('/api/v1/counselors/me/profile').set(counselorAuth);
+    expect(me.body.data.specializations).toEqual(['Low mood & depression', 'Anxiety']);
+
+    // The older portal sends every field back, specializations as the labels it was given.
+    const save = await request(app)
+      .put('/api/v1/counselors/me/profile')
+      .set(counselorAuth)
+      .send({ credentials: me.body.data.credentials, specializations: me.body.data.specializations, bio: 'New bio' });
+    expect(save.status).toBe(200);
+    expect(save.body.data.bio).toBe('New bio');
+    expect(save.body.data.expertise).toEqual([{ key: 'low_mood', label: 'Low mood & depression' }, { key: 'anxiety', label: 'Anxiety' }]);
+    const row = await prisma.counselorProfile.findUnique({ where: { userId: user!.id } });
+    expect(row?.specializations).toEqual(['low_mood', 'anxiety']);
+
+    // Text that maps to nothing is refused and changes nothing.
+    const bad = await request(app).put('/api/v1/counselors/me/profile').set(counselorAuth).send({ specializations: ['CBT'], bio: 'Other' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('INVALID_INPUT');
+    const after = await prisma.counselorProfile.findUnique({ where: { userId: user!.id } });
+    expect(after?.bio).toBe('New bio');
+    expect(after?.specializations).toEqual(['low_mood', 'anxiety']);
+  });
+
   it('PUT /me/profile validates and trims the same way', async () => {
     const user = await prisma.user.findUnique({ where: { email: directEmail } });
     const counselorAuth = { Authorization: `Bearer ${signToken({ sub: user!.id, email: directEmail, role: 'COUNSELOR', universityId: null })}` };
@@ -203,7 +243,9 @@ describe('counselor setup: no invented profile data', () => {
       { expertise: [] },
       { expertise: ['anxiety', ''] },
       { specializations: 'anxiety' },
-      { specializations: ['Anxiety'] },
+      { specializations: [] },
+      { specializations: ['Stress Management'] },
+      { expertise: ['Anxiety'] },
       { expertise: ['anxiety', 'anxiety'] },
       { expertise: ['academic_stress', 'exam_anxiety', 'anxiety', 'low_mood', 'burnout', 'sleep', 'grief'] },
     ]) {

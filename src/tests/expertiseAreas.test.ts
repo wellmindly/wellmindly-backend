@@ -3,6 +3,7 @@ import request from 'supertest';
 import app from '../app';
 import prisma from '../lib/prisma';
 import { signToken } from '../lib/jwt';
+import bcrypt from 'bcrypt';
 import {
   EXPERTISE_AREAS,
   MAX_EXPERTISE,
@@ -10,6 +11,7 @@ import {
   expertiseFromStored,
   expertiseKeysFromStored,
   parseExpertiseInput,
+  parseLegacySpecializationsInput,
   resetExpertiseLogThrottleForTests,
 } from '../lib/expertiseAreas';
 
@@ -67,7 +69,7 @@ describe('legacy free text (the live values before C-24)', () => {
     expect(expertiseKeysFromStored(['SELF-HARM', 'suicide'])).toEqual({ keys: ['self_harm'], dropped: 0 });
   });
 
-  it('keeps the counselor order, deduplicates across entries and stops at 6', () => {
+  it('keeps the counselor order, deduplicates across entries, and hides none of a legacy row past 6', () => {
     const stored = [
       'Procrastination & Anxiety Management', // procrastination, anxiety
       'Anxiety & Stress Management', // anxiety again
@@ -76,9 +78,9 @@ describe('legacy free text (the live values before C-24)', () => {
       'Suicide', // self_harm again
       'Relationship Challenges',
       'Queer-affirmative',
-      'Gender-related', // 7th distinct area: cut
+      'Gender-related', // 7th distinct area: still shown (the limit of 6 is for writes)
     ];
-    expect(expertiseKeysFromStored(stored).keys).toEqual(['procrastination', 'anxiety', 'low_mood', 'self_harm', 'relationships', 'lgbtq']);
+    expect(expertiseKeysFromStored(stored).keys).toEqual(['procrastination', 'anxiety', 'low_mood', 'self_harm', 'relationships', 'lgbtq', 'gender_identity']);
   });
 
   it('keys already stored pass through; mixed rows work', () => {
@@ -114,6 +116,25 @@ describe('legacy free text (the live values before C-24)', () => {
       ],
       specializations: ["Men's issues", 'Career & direction'],
     });
+  });
+});
+
+describe('parseLegacySpecializationsInput (transition, older `specializations` field)', () => {
+  it('accepts keys, labels in any case and legacy text, in order, deduplicated', () => {
+    expect(parseLegacySpecializationsInput(['Low mood & depression', 'ANXIETY', 'sleep', 'Depression', 'Academic Stress & Burnout Management'])).toEqual({
+      ok: true,
+      value: ['low_mood', 'anxiety', 'sleep', 'academic_stress', 'burnout'],
+    });
+  });
+
+  it('drops what does not map and caps at 6', () => {
+    expect(parseLegacySpecializationsInput(['CBT', 'Anxiety', 3, null, 'Stress Management'])).toEqual({ ok: true, value: ['anxiety'] });
+    const seven = EXPERTISE_AREAS.slice(0, 7).map((a) => a.label);
+    expect(parseLegacySpecializationsInput(seven)).toEqual({ ok: true, value: EXPERTISE_AREAS.slice(0, 6).map((a) => a.key) });
+  });
+
+  it.each([[[]], [['CBT', 'Stress Management']], ['Anxiety'], [null], [{ 0: 'anxiety' }]])('refuses %j (nothing maps)', (input) => {
+    expect(parseLegacySpecializationsInput(input).ok).toBe(false);
   });
 });
 
@@ -202,6 +223,16 @@ describe('response shapes', () => {
     const c = res.body.data.find((x: { id: string }) => x.id === profileId);
     expect(c.expertise).toEqual(EXPECTED);
     expect(c.specializations).toEqual(EXPECTED.map((e) => e.label));
+  });
+
+  it('counselor login returns the profile with expertise, never the raw stored text', async () => {
+    const counselor = await prisma.user.findFirst({ where: { counselorProfile: { id: profileId } } });
+    await prisma.user.update({ where: { id: counselor!.id }, data: { passwordHash: await bcrypt.hash('LoginPass123!', 4) } });
+    const res = await request(app).post('/api/v1/counselors/login').send({ email: counselor!.email, password: 'LoginPass123!' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.user.counselorProfile.expertise).toEqual(EXPECTED);
+    expect(res.body.data.user.counselorProfile.specializations).toEqual(EXPECTED.map((e) => e.label));
+    noFreeText(res.body);
   });
 
   it('the stored row is not rewritten by reads', async () => {

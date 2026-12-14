@@ -5,7 +5,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma';
-import { parseCredentials, parseSpecializations } from '../../lib/counselorProfileInput';
+import { parseCredentials, parseExpertiseBody } from '../../lib/counselorProfileInput';
 import { EXPERTISE_AREAS, MAX_EXPERTISE, expertiseFields } from '../../lib/expertiseAreas';
 import { signToken, passwordFingerprint } from '../../lib/jwt';
 import { clearAuthStateCache, keepSessionAfterPasswordChange } from '../../lib/authState';
@@ -168,9 +168,10 @@ router.post('/setup-profile', async (req: Request, res: Response) => {
     sendError(res, 'INVALID_INPUT', cleanCredentials.message, 400);
     return;
   }
-  // Expertise (C-24): 1 to 6 keys from the fixed list, sent as `expertise` (or, the older name,
-  // `specializations`). Required here, so every new profile has at least one area.
-  const cleanSpecializations = parseSpecializations(req.body?.expertise ?? req.body?.specializations);
+  // Expertise (C-24): 1 to 6 keys from the fixed list as `expertise`, or (transition, see
+  // parseExpertiseBody) the older `specializations` with labels or legacy text that maps.
+  // Required here, so every new profile has at least one area.
+  const cleanSpecializations = parseExpertiseBody(req.body) ?? { ok: false as const, message: 'Choose at least one area of expertise' };
   if (!cleanSpecializations.ok) {
     sendError(res, 'INVALID_INPUT', cleanSpecializations.message, 400);
     return;
@@ -320,7 +321,10 @@ router.post('/login', async (req: Request, res: Response) => {
       firstName: user.firstName,
       lastName: user.lastName,
       role: user.role,
-      counselorProfile: user.counselorProfile,
+      // Same shape as every other read: never the raw stored text (C-24).
+      counselorProfile: user.counselorProfile
+        ? { ...user.counselorProfile, ...expertiseFields(user.counselorProfile.specializations) }
+        : user.counselorProfile,
     },
   });
 });
@@ -703,8 +707,7 @@ router.put('/me/profile', async (req: AuthenticatedRequest, res: Response) => {
     timezone?: string | null;
   };
 
-  // Expertise keys (C-24) as `expertise` or, the older name, `specializations`. Left out = unchanged.
-  const specializations: unknown = req.body?.expertise ?? req.body?.specializations;
+  // Expertise (C-24): see parseExpertiseBody. Neither field sent = unchanged.
   const optionalString = (v: unknown) => v === undefined || v === null || typeof v === 'string';
   if (
     (credentials !== undefined && typeof credentials !== 'string') || !optionalString(bio) || !optionalString(phone) ||
@@ -713,7 +716,7 @@ router.put('/me/profile', async (req: AuthenticatedRequest, res: Response) => {
     sendError(res, 'INVALID_INPUT', 'Invalid profile fields', 400);
     return;
   }
-  const cleanSpecializations = specializations === undefined ? undefined : parseSpecializations(specializations);
+  const cleanSpecializations = parseExpertiseBody(req.body);
   if (cleanSpecializations && !cleanSpecializations.ok) {
     sendError(res, 'INVALID_INPUT', cleanSpecializations.message, 400);
     return;

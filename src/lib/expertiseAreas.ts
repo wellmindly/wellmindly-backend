@@ -69,7 +69,8 @@ export const LEGACY_EXPERTISE: ReadonlyMap<string, readonly ExpertiseKey[]> = ne
 
 /**
  * Keys for a stored list, in the counselor's own order: keys stay, known legacy text becomes its
- * keys, anything else is dropped. Deduplicated, at most MAX_EXPERTISE. `dropped` counts the
+ * keys, anything else is dropped. Deduplicated but not capped: a legacy row can map to more than
+ * MAX_EXPERTISE areas and none is hidden (the limit applies on write). `dropped` counts the
  * entries that matched nothing.
  */
 export function expertiseKeysFromStored(stored: unknown): { keys: ExpertiseKey[]; dropped: number } {
@@ -87,7 +88,7 @@ export function expertiseKeysFromStored(stored: unknown): { keys: ExpertiseKey[]
     }
     for (const k of mapped) if (!keys.includes(k)) keys.push(k);
   }
-  return { keys: keys.slice(0, MAX_EXPERTISE), dropped };
+  return { keys, dropped };
 }
 
 let lastDropLog = 0;
@@ -128,6 +129,33 @@ export function parseExpertiseInput(input: unknown): Parsed<ExpertiseKey[]> {
     out.push(item);
   }
   return { ok: true, value: out };
+}
+
+const KEY_OR_LABEL = new Map<string, ExpertiseKey>(
+  EXPERTISE_AREAS.flatMap((a) => [[normalise(a.key), a.key], [normalise(a.label), a.key]] as [string, ExpertiseKey][])
+);
+
+/**
+ * TRANSITION (C-24): the lenient write for the older field name `specializations` only, so the
+ * portal released before the picker keeps working: a bio-only save sends back the labels it was
+ * given, and its setup form sends free text. Keys, labels (any case) and LEGACY_EXPERTISE text are
+ * accepted; anything else is dropped. Deduplicated, capped at MAX_EXPERTISE, and refused only when
+ * nothing maps. `expertise` stays strict (parseExpertiseInput).
+ * Remove this (and route `specializations` to parseExpertiseInput) once the portal picker has
+ * been live for a release.
+ */
+export function parseLegacySpecializationsInput(input: unknown): Parsed<ExpertiseKey[]> {
+  if (!Array.isArray(input)) return { ok: false, message: 'Choose your areas of expertise from the list' };
+  const out: ExpertiseKey[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const text = normalise(item);
+    const direct = KEY_OR_LABEL.get(text);
+    const mapped: readonly ExpertiseKey[] = direct ? [direct] : LEGACY_EXPERTISE.get(text) ?? [];
+    for (const k of mapped) if (!out.includes(k)) out.push(k);
+  }
+  if (out.length === 0) return { ok: false, message: 'Choose your areas of expertise from the list' };
+  return { ok: true, value: out.slice(0, MAX_EXPERTISE) };
 }
 
 /** Test helper: lets the next drop be logged straight away. */
