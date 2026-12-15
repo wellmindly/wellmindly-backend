@@ -527,6 +527,45 @@ router.get(
 );
 
 /**
+ * The moderation queue: everything that still needs an admin decision.
+ *  - FLAGGED (crisis match, AI flag, reported reply) and PENDING (held because the
+ *    AI review did not run) notes and replies;
+ *  - notes still up after a user report (isReported, APPROVED);
+ *  - REJECTED items until an admin has rejected them here. Automatic rejections stay
+ *    listed so an admin can restore a false positive; an admin's own REJECT (in the
+ *    moderation log) takes the item off the queue.
+ * The list and the counter on the console both use this, so they cannot disagree.
+ */
+async function moderationQueueWhere() {
+  const [rejectedNotes, rejectedReplies] = await Promise.all([
+    prisma.talkNote.findMany({ where: { status: TalkStatus.REJECTED }, select: { id: true } }),
+    prisma.talkReply.findMany({ where: { status: TalkStatus.REJECTED }, select: { id: true } }),
+  ]);
+  const rejectedIds = [...rejectedNotes, ...rejectedReplies].map((r) => r.id);
+  const resolved = rejectedIds.length
+    ? await prisma.adminModerationLog.findMany({
+        where: { itemId: { in: rejectedIds }, action: 'REJECT' },
+        select: { itemId: true },
+      })
+    : [];
+  const resolvedIds = resolved.map((r) => r.itemId).filter((id): id is string => Boolean(id));
+  const openStatuses = [TalkStatus.FLAGGED, TalkStatus.PENDING];
+  const openRejected = { status: TalkStatus.REJECTED, id: { notIn: resolvedIds } };
+  return {
+    notes: {
+      OR: [
+        { status: { in: openStatuses } },
+        openRejected,
+        // One non-safety report only hides a note for its reporter, so admins must
+        // see it before a second report.
+        { isReported: true, status: TalkStatus.APPROVED },
+      ],
+    },
+    replies: { OR: [{ status: { in: openStatuses } }, openRejected] },
+  };
+}
+
+/**
  * GET /api/admin/talk/metrics
  * Calculate AI tokens cost and moderation metrics.
  */
@@ -553,12 +592,9 @@ router.get(
 
       const totalNotes = await prisma.talkNote.count();
       const totalReplies = await prisma.talkReply.count();
-      const flaggedNotes = await prisma.talkNote.count({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } }
-      });
-      const flaggedReplies = await prisma.talkReply.count({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } }
-      });
+      const queue = await moderationQueueWhere();
+      const flaggedNotes = await prisma.talkNote.count({ where: queue.notes });
+      const flaggedReplies = await prisma.talkReply.count({ where: queue.replies });
       const totalRooms = await prisma.talkRoom.count();
 
       res.status(200).json({
@@ -694,21 +730,15 @@ router.get(
   authorizeRoles('ADMIN'),
   async (_req: Request, res: Response) => {
     try {
+      const queue = await moderationQueueWhere();
       const flaggedNotes = await prisma.talkNote.findMany({
-        // Reported-but-visible notes too: one non-safety report only hides a
-        // note for its reporter, so admins must see it before a second report.
-        where: {
-          OR: [
-            { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
-            { isReported: true, status: TalkStatus.APPROVED },
-          ],
-        },
+        where: queue.notes,
         include: { room: true },
         orderBy: { createdAt: 'desc' }
       });
 
       const flaggedReplies = await prisma.talkReply.findMany({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
+        where: queue.replies,
         include: { note: { include: { room: true } } },
         orderBy: { createdAt: 'desc' }
       });
@@ -894,16 +924,18 @@ router.post(
 
       if (type === 'note') {
         if (action === 'APPROVE') {
+          // Clearing isReported is what takes a user-reported note off the queue
+          // (same as POST /api/talk/moderation/:type/:itemId/resolve).
           const update = prisma.talkNote.update({
             where: { id },
-            data: { status: TalkStatus.APPROVED, moderationReason: null }
+            data: { status: TalkStatus.APPROVED, moderationReason: null, isReported: false }
           });
           if (crisisAudit) await prisma.$transaction([update, crisisAudit]);
           else await update;
         } else if (action === 'REJECT') {
           await prisma.talkNote.update({
             where: { id },
-            data: { status: TalkStatus.REJECTED }
+            data: { status: TalkStatus.REJECTED, isReported: false }
           });
         } else if (action === 'DELETE') {
           await prisma.talkNote.delete({ where: { id } });
