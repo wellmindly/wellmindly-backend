@@ -139,9 +139,19 @@ router.get(
       }
 
       // Restrict row reads to only students affiliated with this university
+      // Only the columns used below: never `classification`, which holds the student's
+      // answers and AI feedback (kilobytes per row, and not for this view).
       const fetched = await prisma.quizResult.findMany({
-        where: { userId: { in: studentIds }, completedAt: { lt: cutoff } },
-        include: {
+        // The same students as studentIds above, as a join rather than an IN list of every id.
+        where: {
+          completedAt: { lt: cutoff },
+          user: { universityId, role: 'STUDENT', createdAt: { lt: cutoff } },
+        },
+        select: {
+          userId: true,
+          quizId: true,
+          overallScore: true,
+          completedAt: true,
           quiz: {
             select: {
               id: true,

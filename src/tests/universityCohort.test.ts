@@ -211,6 +211,19 @@ describe('university figures: rounded and updated daily', () => {
     expect(db.quizResult.findMany.mock.calls[0][0].where.completedAt).toEqual({ lt: cutoff });
   });
 
+  it("reads only this university's students' results, and never the classification column", async () => {
+    mockData(30, many(10, () => ({ score: 20 })));
+    await get();
+    const cutoff = new Date('2026-12-10T00:00:00Z');
+    const args = db.quizResult.findMany.mock.calls[0][0];
+    // The same students as the user query: this university, role STUDENT, joined before today.
+    expect(args.where.user).toEqual({ universityId: 'uni-1', role: 'STUDENT', createdAt: { lt: cutoff } });
+    expect(db.user.findMany.mock.calls[0][0].where).toMatchObject({ universityId: 'uni-1', role: 'STUDENT' });
+    // classification holds answers and AI feedback: not selected for aggregates.
+    expect(args.select.classification).toBeUndefined();
+    expect(args.include).toBeUndefined();
+  });
+
   it("a single new submission today does not change today's numbers", async () => {
     // 10 students took the check-in last month with score 20.
     const base = many(10, () => ({ score: 20, day: '2026-11-03' }));
