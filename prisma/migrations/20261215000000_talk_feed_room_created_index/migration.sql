@@ -1,0 +1,13 @@
+-- Additive and idempotent: safe to run more than once. Applied by `prisma migrate deploy`
+-- in the EB predeploy hook (prisma/MIGRATIONS_ENABLED is present). Index only: no table,
+-- column or data change, so the previous app version is unaffected and a rollback needs
+-- no schema change.
+--
+-- TalkMindly room feed (GET /api/talk/rooms/:roomId/notes, default sort "recent"):
+-- WHERE "roomId" = $1 AND (status = 'APPROVED' OR "userId" = $2) ORDER BY "createdAt" DESC
+-- LIMIT 30. The OR stops ("roomId", status, "createdAt") from supplying the order, so
+-- Postgres read every note in the room and sorted them. With ("roomId", "createdAt") it
+-- walks the room newest first and stops after one page (local test, 15k notes in a room:
+-- 15 ms -> 0.1 ms). Without CONCURRENTLY on purpose, like 20261211300000: Prisma runs a
+-- migration in a transaction, and the build on a table this size takes milliseconds.
+CREATE INDEX IF NOT EXISTS "TalkNote_roomId_createdAt_idx" ON "TalkNote"("roomId", "createdAt");

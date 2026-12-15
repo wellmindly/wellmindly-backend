@@ -302,6 +302,7 @@ model TalkNote {
   authorDeletedAt  DateTime?
 
   @@index([roomId, status, createdAt])
+  @@index([roomId, createdAt])
   @@index([userId, createdAt])
   @@index([authorDeletedAt])
   @@index([status, createdAt])
