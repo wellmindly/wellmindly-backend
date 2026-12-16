@@ -3,6 +3,7 @@ import request from 'supertest';
 import prisma from '../lib/prisma';
 import app from '../app';
 import { signToken } from '../lib/jwt';
+import { loadModerationQueue } from '../services/moderationQueue';
 
 // Real database. A student reports a post through the real report routes, then an
 // admin resolves it through the console's route, and the queue (and its counter)
@@ -68,8 +69,12 @@ async function expectCounterMatchesQueue() {
     await queue();
     const counted = (spy: { mock: { calls: unknown[][] } }) =>
       spy.mock.calls.map((c) => (c[0] as { where?: unknown } | undefined)?.where).filter(Boolean);
+    // The list reads its candidates with the queue filter (an OR), then the chosen rows by id.
     const listed = (spy: { mock: { calls: unknown[][] } }) =>
-      spy.mock.calls.map((c) => c[0] as { where?: unknown; include?: unknown }).filter((a) => a?.include).map((a) => a.where);
+      spy.mock.calls
+        .map((c) => c[0] as { where?: { OR?: unknown } } | undefined)
+        .filter((a) => a?.where?.OR)
+        .map((a) => a!.where);
     expect(listed(noteFind)).toHaveLength(1);
     expect(listed(replyFind)).toHaveLength(1);
     expect(counted(noteCount)).toContainEqual(listed(noteFind)[0]);
@@ -124,7 +129,8 @@ describe('a user-reported note', () => {
   it('reject: comes down, off the queue, logged', async () => {
     const id = await reportedNote();
     expect((await admin().post(`/api/admin/talk/flagged/note/${id}/resolve`, { action: 'REJECT' })).status).toBe(200);
-    expect(await prisma.talkNote.findUnique({ where: { id } })).toMatchObject({ status: 'REJECTED', isReported: false });
+    // isReported stays on a rejection (it can be the crisis signal); the log takes it off the queue.
+    expect(await prisma.talkNote.findUnique({ where: { id } })).toMatchObject({ status: 'REJECTED', isReported: true });
     expect((await queue()).notes).not.toContain(id);
     expect(await logFor(id)).toEqual([{ action: 'REJECT', itemType: 'NOTE', actorId: adminId }]);
   });
@@ -230,5 +236,74 @@ describe('what else the queue holds', () => {
     expect(res.body.code).toBe('OUTREACH_NOTE_REQUIRED');
     expect(await prisma.talkNote.findUnique({ where: { id: note.id } })).toMatchObject({ status: 'FLAGGED', isReported: true });
     expect((await queue()).notes).toContain(note.id);
+  });
+});
+
+// Review of #95: rejecting must not erase the crisis signal. A note the AI flagged with a reason
+// that has no crisis words, with no audit row and no student report, is crisis-flagged only
+// through isReported (crisisFlaggedIds). If REJECT cleared it, a later APPROVE needed no note.
+describe.each([
+  { route: 'admin console', url: (id: string) => `/api/admin/talk/flagged/note/${id}/resolve`, approve: 'APPROVE', reject: 'REJECT' },
+  { route: 'talk moderation', url: (id: string) => `/api/talk/moderation/note/${id}/resolve`, approve: 'approve', reject: 'reject' },
+])('$route route: a rejected crisis note keeps its crisis signal', ({ url, approve, reject }) => {
+  it('REJECT then APPROVE without an outreach note is refused', async () => {
+    const note = await prisma.talkNote.create({
+      data: {
+        roomId, userId: authorId, nickname: 'QA Tiger', avatar: 'panda',
+        content: 'exam week is rough', status: 'FLAGGED', isReported: true,
+        moderationReason: 'Held by the classifier for review',
+      },
+    });
+    expect((await admin().post(url(note.id), { action: approve })).body.code).toBe('OUTREACH_NOTE_REQUIRED');
+    expect((await admin().post(url(note.id), { action: reject })).status).toBe(200);
+    expect(await prisma.talkNote.findUnique({ where: { id: note.id } })).toMatchObject({ status: 'REJECTED', isReported: true });
+    const res = await admin().post(url(note.id), { action: approve });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('OUTREACH_NOTE_REQUIRED');
+    expect((await prisma.talkNote.findUnique({ where: { id: note.id } }))!.status).toBe('REJECTED');
+  });
+});
+
+describe('the queue is bounded', () => {
+  it('lists crisis posts first and never cuts them, whatever the cap', async () => {
+    const mk = (content: string, extra: Record<string, unknown> = {}) =>
+      prisma.talkNote.create({ data: { roomId, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content, status: 'FLAGGED', ...extra } });
+    const plain = await mk('a plain flagged note', { moderationReason: 'Held by the classifier for review' });
+    const crisisA = await mk('I want to kill myself tonight');
+    const crisisB = await mk('nothing alarming in the words', { isReported: true }); // crisis via isReported, no report
+    const pending = await mk('held for review', { status: 'PENDING' });
+
+    // cap 1: both crisis notes still come back, and nothing else after them that is not crisis.
+    const q = await loadModerationQueue(1);
+    const ids = q.notes.map((n) => n.id);
+    expect(ids).toContain(crisisA.id);
+    expect(ids).toContain(crisisB.id);
+    const firstNonCrisis = q.notes.findIndex((n) => !n.isCrisis);
+    expect(firstNonCrisis === -1 || q.notes.slice(firstNonCrisis).every((n) => !n.isCrisis)).toBe(true);
+    expect(ids).not.toContain(plain.id);
+    expect(ids).not.toContain(pending.id);
+    // The totals are the whole queue, not the capped list.
+    expect(q.totals.notes).toBeGreaterThanOrEqual(4);
+    expect(q.totals.notes).toBeGreaterThan(q.notes.length);
+  });
+
+  it('orders the rest flagged, then reported, then held', async () => {
+    const mk = (content: string, extra: Record<string, unknown>) =>
+      prisma.talkNote.create({ data: { roomId, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content, ...extra } });
+    const held = await mk('held note', { status: 'PENDING' });
+    const reported = await reportedNote();
+    const flagged = await mk('flagged note', { status: 'FLAGGED', moderationReason: 'Held by the classifier for review' });
+    const q = await loadModerationQueue();
+    const at = (id: string) => q.notes.findIndex((n) => n.id === id);
+    expect(at(flagged.id)).toBeGreaterThan(-1);
+    expect(at(flagged.id)).toBeLessThan(at(reported));
+    expect(at(reported)).toBeLessThan(at(held.id));
+  });
+
+  it('GET /admin/talk/flagged returns the true totals with the lists', async () => {
+    const res = await admin().get('/api/admin/talk/flagged');
+    expect(res.status).toBe(200);
+    expect(res.body.totals.notes).toBeGreaterThanOrEqual(res.body.flaggedNotes.length);
+    expect(res.body.totals.replies).toBeGreaterThanOrEqual(res.body.flaggedReplies.length);
   });
 });

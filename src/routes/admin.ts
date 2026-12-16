@@ -14,7 +14,6 @@ import {
 } from '../services/talkEscalation';
 import {
   isCrisisFlagged,
-  crisisFlaggedIds,
   parseOutreachNote,
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
@@ -39,6 +38,7 @@ import {
 } from '../services/accessControl';
 import adminSharedRouter from './adminShared';
 import { appendModerationLog } from '../services/adminSharedState';
+import { loadModerationQueue, moderationQueueWhere } from '../services/moderationQueue';
 import { pushTalkReply } from '../services/talkPushes';
 
 const router = Router();
@@ -527,45 +527,6 @@ router.get(
 );
 
 /**
- * The moderation queue: everything that still needs an admin decision.
- *  - FLAGGED (crisis match, AI flag, reported reply) and PENDING (held because the
- *    AI review did not run) notes and replies;
- *  - notes still up after a user report (isReported, APPROVED);
- *  - REJECTED items until an admin has rejected them here. Automatic rejections stay
- *    listed so an admin can restore a false positive; an admin's own REJECT (in the
- *    moderation log) takes the item off the queue.
- * The list and the counter on the console both use this, so they cannot disagree.
- */
-async function moderationQueueWhere() {
-  const [rejectedNotes, rejectedReplies] = await Promise.all([
-    prisma.talkNote.findMany({ where: { status: TalkStatus.REJECTED }, select: { id: true } }),
-    prisma.talkReply.findMany({ where: { status: TalkStatus.REJECTED }, select: { id: true } }),
-  ]);
-  const rejectedIds = [...rejectedNotes, ...rejectedReplies].map((r) => r.id);
-  const resolved = rejectedIds.length
-    ? await prisma.adminModerationLog.findMany({
-        where: { itemId: { in: rejectedIds }, action: 'REJECT' },
-        select: { itemId: true },
-      })
-    : [];
-  const resolvedIds = resolved.map((r) => r.itemId).filter((id): id is string => Boolean(id));
-  const openStatuses = [TalkStatus.FLAGGED, TalkStatus.PENDING];
-  const openRejected = { status: TalkStatus.REJECTED, id: { notIn: resolvedIds } };
-  return {
-    notes: {
-      OR: [
-        { status: { in: openStatuses } },
-        openRejected,
-        // One non-safety report only hides a note for its reporter, so admins must
-        // see it before a second report.
-        { isReported: true, status: TalkStatus.APPROVED },
-      ],
-    },
-    replies: { OR: [{ status: { in: openStatuses } }, openRejected] },
-  };
-}
-
-/**
  * GET /api/admin/talk/metrics
  * Calculate AI tokens cost and moderation metrics.
  */
@@ -730,29 +691,14 @@ router.get(
   authorizeRoles('ADMIN'),
   async (_req: Request, res: Response) => {
     try {
-      const queue = await moderationQueueWhere();
-      const flaggedNotes = await prisma.talkNote.findMany({
-        where: queue.notes,
-        include: { room: true },
-        orderBy: { createdAt: 'desc' }
-      });
-
-      const flaggedReplies = await prisma.talkReply.findMany({
-        where: queue.replies,
-        include: { note: { include: { room: true } } },
-        orderBy: { createdAt: 'desc' }
-      });
-
-      // isCrisis per item, so the console can mark crisis posts and ask for an
-      // outreach note before approving. Same signals as the approval check.
-      const [crisisNotes, crisisReplies] = await Promise.all([
-        crisisFlaggedIds('TalkNote', flaggedNotes),
-        crisisFlaggedIds('TalkReply', flaggedReplies),
-      ]);
-
+      // Triage order, capped per list (crisis posts are never cut), with isCrisis per item so the
+      // console can mark crisis posts and ask for an outreach note before approving.
+      const queue = await loadModerationQueue();
       res.status(200).json({
-        flaggedNotes: flaggedNotes.map((n) => ({ ...n, isCrisis: crisisNotes.has(n.id) })),
-        flaggedReplies: flaggedReplies.map((r) => ({ ...r, isCrisis: crisisReplies.has(r.id) })),
+        flaggedNotes: queue.notes,
+        flaggedReplies: queue.replies,
+        // The true queue size; the lists above can be shorter ("showing N of M").
+        totals: queue.totals,
       });
     } catch (error) {
       console.error('Error fetching flagged content:', error);
@@ -935,7 +881,9 @@ router.post(
         } else if (action === 'REJECT') {
           await prisma.talkNote.update({
             where: { id },
-            data: { status: TalkStatus.REJECTED, isReported: false }
+            // isReported stays: for a note with no student report behind it, it is the
+            // crisis signal (crisisFlaggedIds) that makes a later APPROVE need an outreach note.
+            data: { status: TalkStatus.REJECTED }
           });
         } else if (action === 'DELETE') {
           await prisma.talkNote.delete({ where: { id } });

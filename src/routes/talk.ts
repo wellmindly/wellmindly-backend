@@ -1277,7 +1277,10 @@ router.post(
         ? (await prisma.talkReply.findUnique({ where: { id }, select: { status: true } }))?.status === TalkStatus.APPROVED
         : true;
       const update = type === 'note'
-        ? prisma.talkNote.update({ where: { id }, data: { status, isReported: false } })
+        // Only an approval clears isReported. On a rejection it stays: for a note with no student
+        // report behind it, it is the crisis signal (crisisFlaggedIds) that makes a later approval
+        // need an outreach note.
+        ? prisma.talkNote.update({ where: { id }, data: action === 'approve' ? { status, isReported: false } : { status } })
         : prisma.talkReply.update({ where: { id }, data: { status } });
       if (audit) await prisma.$transaction([update, audit]);
       else await update;
