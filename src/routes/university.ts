@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
-import { bandLabelForResult } from '../lib/wellbeing';
-import { emotionalBandForResult, storedMaxScore } from '../lib/quizScoring';
+import { severityBandForResult, storedMaxScore } from '../lib/quizScoring';
 
 // Product rule: nothing shown to a university may describe fewer than 10 students.
 // Below this a university admin could work out an individual student's results from
@@ -208,21 +207,29 @@ router.get(
       // never read from QuizResult.classification: that column holds client-supplied
       // text plus the student's answers and AI feedback.
       //
+      // Only instruments with a severity scale and a known direction are banded
+      // (severityBandForResult: the two check-ins). Every other result still counts in
+      // the participation figures and quizMetrics, but has no band: banding a quiz the
+      // server always scores 100 against a seed maximum of 8 put it in the heaviest band.
+      //
       // Cells are per quiz and band, and suppression runs per quiz, because each listed
       // quiz's total is published: total minus that quiz's shown bands must never be a
       // group under the minimum. So:
       //  - a listed quiz's hidden bands cover at least the minimum distinct students on
       //    their own, or none (partitionCells within the quiz, which folds in that quiz's
       //    smallest shown band when needed);
-      //  - every band of an omitted quiz is hidden, so the omitted quizzes reach "Other"
-      //    only as a whole, which the quiz split above keeps at the minimum or empty.
-      // "Other" is the sum of those parts, each of which is empty or at least the minimum,
-      // so neither "Other" nor any total minus shown cells can isolate a smaller group.
+      //  - a quiz left out of quizMetrics is left out of the table altogether: the omitted
+      //    group can mix banded and unbanded quizzes, so its banded part alone could be small.
+      // "Other" is the sum of the listed quizzes' hidden parts, each empty or at least the
+      // minimum, so neither "Other" nor any total minus shown cells isolates a smaller group.
       // Shown cells with the same label (from different quizzes) are added together.
+      // Percentages are of the submissions in the table.
       type BandCell = { label: string; submissions: number; students: Set<string> };
       const cellsByQuiz = new Map<string, Map<string, BandCell>>();
       for (const r of results) {
-        const label = emotionalBandForResult(r.quiz, r.overallScore) ?? bandLabelForResult(r.quiz, r.overallScore);
+        if (!listedIds.has(r.quizId)) continue;
+        const label = severityBandForResult(r.quiz, r.overallScore);
+        if (label === null) continue;
         const quizCells = cellsByQuiz.get(r.quizId) || new Map<string, BandCell>();
         const cell = quizCells.get(label) || { label, submissions: 0, students: new Set<string>() };
         cell.submissions += 1;
@@ -232,11 +239,12 @@ router.get(
       }
       const shownByLabel = new Map<string, number>();
       let hiddenSubmissions = 0;
-      for (const [quizId, quizCells] of cellsByQuiz) {
-        const cells = [...quizCells.values()];
-        const { shown, hidden } = listedIds.has(quizId) ? partitionCells(cells) : { shown: [], hidden: cells };
+      let bandedSubmissions = 0;
+      for (const quizCells of cellsByQuiz.values()) {
+        const { shown, hidden } = partitionCells([...quizCells.values()]);
         for (const c of shown) shownByLabel.set(c.label, (shownByLabel.get(c.label) || 0) + c.submissions);
         hiddenSubmissions += hidden.reduce((sum, c) => sum + c.submissions, 0);
+        bandedSubmissions += [...shown, ...hidden].reduce((sum, c) => sum + c.submissions, 0);
       }
       const distributionRows = [...shownByLabel]
         .map(([label, count]) => ({ label, count }))
@@ -249,7 +257,7 @@ router.get(
         ? distributionRows.map((row) => ({
             label: row.label,
             count: roundTo5(row.count),
-            percentage: totalSubmissions > 0 ? roundTo5((row.count / totalSubmissions) * 100) : 0,
+            percentage: bandedSubmissions > 0 ? roundTo5((row.count / bandedSubmissions) * 100) : 0,
           }))
         : [];
 
