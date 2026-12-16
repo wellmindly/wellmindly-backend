@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { bandLabelForResult } from '../lib/wellbeing';
+import { storedMaxScore } from '../lib/quizScoring';
 
 // Product rule: nothing shown to a university may describe fewer than 10 students.
 // Below this a university admin could work out an individual student's results from
@@ -163,8 +164,11 @@ router.get(
         },
         orderBy: { completedAt: 'asc' },
       });
-      // Belt and braces: nothing from today, whatever the query returned.
-      const results = fetched.filter((r) => r.completedAt < cutoff);
+      // Belt and braces: nothing from today, whatever the query returned. The Emotional
+      // check-in is measured on the scoring code's scale (30), not the Quiz row's (storedMaxScore).
+      const results = fetched
+        .filter((r) => r.completedAt < cutoff)
+        .map((r) => ({ ...r, quiz: { ...r.quiz, maxScore: storedMaxScore(r.quiz) } }));
 
       const totalSubmissions = results.length;
 

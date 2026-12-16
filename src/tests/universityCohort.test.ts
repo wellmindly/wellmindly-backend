@@ -22,7 +22,14 @@ type R = { student: number; score: number; day?: string; at?: string; quizId?: s
 /** Applies the `{ lt }` date filter the route puts in its query, so the mock behaves like the database. */
 const before = (where: any, field: string, value: Date) => !where?.[field]?.lt || value < where[field].lt;
 
-function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}) {
+type Q = { title: string; category: string; maxScore: number };
+/**
+ * The k=10 tests below use a quiz with no scoring-code scale, so the row's maximum (35) and
+ * the wellbeing percent bands apply. The Emotional check-in has its own tests further down.
+ */
+const PLAIN_QUIZ: Q = { title: 'Practice quiz', category: 'Wellbeing', maxScore: 35 };
+
+function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}, quiz: Q = PLAIN_QUIZ) {
   db.university.findUnique.mockResolvedValue({ id: 'uni-1', name: 'Test U', domain: 'u.test', verified: true });
   const users = Array.from({ length: students }, (_, i) => ({
     id: `s${i}`,
@@ -38,7 +45,7 @@ function mockData(students: number, rows: R[], newStudentsAt: Record<number, str
     overallScore: r.score,
     completedAt: new Date(r.at ?? `${r.day ?? '2026-11-02'}T10:00:00Z`),
     classification: JSON.stringify({ classification: r.label ?? 'whatever', answers: { secret: i } }),
-    quiz: { id: r.quizId ?? RESULTS.mood, title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
+    quiz: { id: r.quizId ?? RESULTS.mood, ...quiz },
   }));
   db.quizResult.findMany.mockImplementation(async ({ where }: any) =>
     all.filter((r) => before(where, 'completedAt', r.completedAt))
@@ -280,5 +287,30 @@ describe('university figures: rounded and updated daily', () => {
     expect(b.totalSubmissions).toBeNull();
     expect(b.participatingStudents).toBeNull();
     expect(b.classificationDistribution).toEqual([]);
+  });
+});
+
+describe('university Emotional check-in: scale from the scoring code', () => {
+  beforeEach(() => vi.clearAllMocks());
+  // The seed's Quiz row says 35; the server scores six questions of 1-5 (quizScoring.ts), so 30.
+  const SEEDED_ROW: Q = { title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 };
+
+  it('reports the check-in out of 30, not the Quiz row\'s 35', async () => {
+    mockData(30, many(10, () => ({ score: 24 })), {}, SEEDED_ROW);
+    const [metric] = (await get()).body.quizMetrics;
+    expect(metric.title).toBe('Emotional check-in');
+    expect(metric.maxScore).not.toBe(35); // the old (wrong) value, read from the row
+    expect(metric.maxScore).toBe(30);
+    expect(metric.averageScore).toBe(25); // scores are untouched (24, rounded to 5)
+  });
+
+  it('is also 30 when the row already says 30, and matches the title case-insensitively', async () => {
+    mockData(30, many(10, () => ({ score: 24 })), {}, { ...SEEDED_ROW, title: ' emotional CHECK-IN ', maxScore: 30 });
+    expect((await get()).body.quizMetrics[0].maxScore).toBe(30);
+  });
+
+  it('leaves other quizzes on their row\'s maximum', async () => {
+    mockData(30, many(10, () => ({ score: 10 })), {}, { title: 'Mental load', category: 'Mind & mood', maxScore: 20 });
+    expect((await get()).body.quizMetrics[0].maxScore).toBe(20);
   });
 });
