@@ -61,6 +61,15 @@ export function storedMaxScore(quiz: { title: string; maxScore: number }): numbe
   return knownQuizForTitle(quiz.title)?.kind === 'emotional' ? KNOWN_QUIZZES.emotional.maxScore : quiz.maxScore;
 }
 
+/**
+ * The band a university sees for one Emotional check-in result. This check-in is higher-is-better
+ * (30 = feeling steady), unlike the wellbeing bands, where a higher share is heavier, so it takes
+ * the same label the student was shown (emotionalLabelFor). Null for any other quiz.
+ */
+export function emotionalBandForResult(quiz: { title: string }, overallScore: number): string | null {
+  return knownQuizForTitle(quiz.title)?.kind === 'emotional' ? emotionalLabelFor(overallScore) : null;
+}
+
 /* ------------------------------------------------------------ definitions */
 
 interface ProfileDef {

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { bandLabelForResult } from '../lib/wellbeing';
-import { storedMaxScore } from '../lib/quizScoring';
+import { emotionalBandForResult, storedMaxScore } from '../lib/quizScoring';
 
 // Product rule: nothing shown to a university may describe fewer than 10 students.
 // Below this a university admin could work out an individual student's results from
@@ -188,7 +188,7 @@ router.get(
       // the minimum (see partitionCells), so no cell can be derived by subtraction.
       const bandCells = new Map<string, { label: string; submissions: number; students: Set<string> }>();
       for (const r of results) {
-        const label = bandLabelForResult(r.quiz, r.overallScore);
+        const label = emotionalBandForResult(r.quiz, r.overallScore) ?? bandLabelForResult(r.quiz, r.overallScore);
         const cell = bandCells.get(label) || { label, submissions: 0, students: new Set<string>() };
         cell.submissions += 1;
         cell.students.add(r.userId);

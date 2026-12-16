@@ -290,7 +290,7 @@ describe('university figures: rounded and updated daily', () => {
   });
 });
 
-describe('university Emotional check-in: scale from the scoring code', () => {
+describe('university Emotional check-in: scale and band from the scoring code', () => {
   beforeEach(() => vi.clearAllMocks());
   // The seed's Quiz row says 35; the server scores six questions of 1-5 (quizScoring.ts), so 30.
   const SEEDED_ROW: Q = { title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 };
@@ -312,5 +312,48 @@ describe('university Emotional check-in: scale from the scoring code', () => {
   it('leaves other quizzes on their row\'s maximum', async () => {
     mockData(30, many(10, () => ({ score: 10 })), {}, { title: 'Mental load', category: 'Mind & mood', maxScore: 20 });
     expect((await get()).body.quizMetrics[0].maxScore).toBe(20);
+  });
+
+  it('bands check-ins the way the student saw them: higher is better', async () => {
+    // 12 students at 28/30 (feeling steady), 12 at 8/30 (a heavy stretch).
+    mockData(40, many(24, (i) => ({ score: i < 12 ? 28 : 8 })), {}, SEEDED_ROW);
+    const labels = (await get()).body.classificationDistribution.map((d: any) => d.label).sort();
+    // Before: 28/35 = 80% read as "A heavy couple of weeks" and 8/35 = 23% as
+    // "Some rough patches", the opposite of what each student was shown.
+    expect(labels).not.toContain('A heavy couple of weeks');
+    expect(labels).toEqual(['A heavy stretch', 'Feeling steady']);
+  });
+
+  it('puts a score of 20 in "Mostly okay" (58% of the 6-30 range)', async () => {
+    mockData(30, many(10, () => ({ score: 20 })), {}, SEEDED_ROW);
+    expect((await get()).body.classificationDistribution).toEqual([{ label: 'Mostly okay', count: 10, percentage: 100 }]);
+  });
+
+  it('keeps k=10 and complementary suppression for check-in bands', async () => {
+    // 12 "Feeling steady" (28), 9 "A heavy stretch" (8): the 9 must not be shown or derivable.
+    mockData(40, many(21, (i) => ({ score: i < 12 ? 28 : 8 })), {}, SEEDED_ROW);
+    const b = (await get()).body;
+    expect(b.minCohortSize).toBe(10);
+    const d = b.classificationDistribution;
+    expect(d.map((x: any) => x.label)).not.toContain('A heavy stretch');
+    const shown = d.filter((x: any) => !x.label.startsWith('Other'));
+    const remainder = 21 - shown.reduce((s: number, x: any) => s + x.count, 0);
+    expect(remainder === 0 || remainder >= 10).toBe(true);
+
+    // Two small re-banded cells (5 + 5) are shown only together, as "Other" of 10.
+    mockData(40, many(22, (i) => ({ score: i < 12 ? 28 : i < 17 ? 8 : 20 })), {}, SEEDED_ROW);
+    const grouped = (await get()).body.classificationDistribution;
+    expect(grouped.map((x: any) => x.label).sort()).toEqual(['Feeling steady', 'Other (grouped to protect privacy)']);
+    expect(grouped.find((x: any) => x.label.startsWith('Other')).count).toBe(10);
+
+    // 5 + 4 hidden is under 10, so the visible band is folded in too and nothing is shown.
+    mockData(40, many(21, (i) => ({ score: i < 12 ? 28 : i < 17 ? 8 : 20 })), {}, SEEDED_ROW);
+    expect((await get()).body.classificationDistribution).toEqual([]);
+
+    mockData(30, many(9, () => ({ score: 28 })), {}, SEEDED_ROW);
+    const small = (await get()).body;
+    expect(small.suppressed).toBe(true);
+    expect(small.quizMetrics).toEqual([]);
+    expect(small.classificationDistribution).toEqual([]);
   });
 });
