@@ -5,7 +5,7 @@ import { queueEmail } from '../utils/emailQueue';
 import { logAuditEvent } from '../utils/auditLogger';
 import { escapeHtml } from '../utils/escapeHtml';
 import { buildJitsiMeetingLink } from '../utils/jitsi';
-import { formatEmailTime } from '../lib/emailTime';
+import { formatEmailTime, recipientTimeZones } from '../lib/emailTime';
 
 export interface BookSessionParams {
   studentId: string;
@@ -137,8 +137,9 @@ export async function bookSessionTransaction(params: BookSessionParams) {
     });
 
     // 7. Queue async confirmation emails
-    const studentTime = formatEmailTime(startTimeUtc, student.timezone);
-    const counselorTime = formatEmailTime(startTimeUtc, counselor.user.timezone);
+    const zoneOf = await recipientTimeZones([student, counselor.user], tx);
+    const studentTime = formatEmailTime(startTimeUtc, zoneOf(student));
+    const counselorTime = formatEmailTime(startTimeUtc, zoneOf(counselor.user));
 
     const studentMeetingLink = buildJitsiMeetingLink({
       baseLink: meetingLink,

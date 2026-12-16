@@ -26,7 +26,7 @@ import { logAuditEvent } from '../../utils/auditLogger';
 import { uploadToS3, getS3Object } from '../../utils/s3';
 import { escapeHtml } from '../../utils/escapeHtml';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
-import { formatEmailTime } from '../../lib/emailTime';
+import { formatEmailTime, recipientTimeZones } from '../../lib/emailTime';
 import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
@@ -1308,7 +1308,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
   const profile = await prisma.counselorProfile.findUnique({ where: { userId: req.user?.sub }, include: { user: true } });
   const session = await prisma.counselorSession.findFirst({
     where: { id: sessionId, deletedAt: null },
-    include: { student: { select: { email: true, firstName: true, timezone: true } } },
+    include: { student: { select: { id: true, email: true, firstName: true, timezone: true } } },
   });
 
   // Another counselor's session is reported as missing, as on the notes route.
@@ -1361,7 +1361,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
 
   if (status === 'CANCELLED_BY_COUNSELOR') {
     void pushSessionToStudent(session.studentId, 'session_changed', sessionDedupeKey.cancelled(session.id));
-    const formattedTime = formatEmailTime(session.startTime, session.student.timezone);
+    const formattedTime = formatEmailTime(session.startTime, (await recipientTimeZones([session.student]))(session.student));
     queueEmail({
       to: session.student.email,
       subject: `Cancelled: Counseling Session on ${formattedTime}`,

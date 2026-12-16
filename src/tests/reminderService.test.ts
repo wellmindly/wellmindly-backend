@@ -8,6 +8,7 @@ const db = vi.hoisted(() => {
   return {
     claimed,
     counselorSession: { findMany: vi.fn() },
+    notificationPreference: { findMany: vi.fn().mockResolvedValue([]) },
     notification: { create: vi.fn().mockResolvedValue({}) },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const column = strings.join('?').match(/SET "(reminder\w+SentAt)"/)![1];
@@ -32,13 +33,14 @@ const mk = (id: string, startMs: number) => ({
   startTime: new Date(startMs),
   meetingLink: 'https://meet.jit.si/wellmindly-counseling-x',
   student: { id: 's', email: 's@example.test', firstName: 'Sam', lastName: 'L', timezone: 'Asia/Kolkata' },
-  counselor: { user: { email: 'c@example.test', firstName: 'Cy', lastName: 'D', timezone: 'UTC' } },
+  counselor: { user: { id: 'c', email: 'c@example.test', firstName: 'Cy', lastName: 'D', timezone: 'UTC' } },
 });
 
 // The fake DB honours the where.startTime window, like the real query.
 let all: ReturnType<typeof mk>[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
+  db.notificationPreference.findMany.mockReset().mockResolvedValue([]);
   resetReminderState();
   db.claimed.clear();
   all = [];
@@ -93,6 +95,29 @@ describe('reminder scheduler', () => {
     expect(student).toContain('Asia/Kolkata');
     expect(counselor).toContain('10:57');
     expect(counselor).toContain('UTC');
+  });
+
+  it('uses the notification preference zone over an account left at the UTC default', async () => {
+    // The pilot case: the account zone is the "UTC" default; the device set the preference.
+    all = [{ ...mk('a', +T0 + 57 * MIN), student: { ...mk('a', 0).student, timezone: 'UTC' } }];
+    db.notificationPreference.findMany.mockResolvedValue([{ userId: 's', timezone: 'Asia/Kolkata' }]);
+    await run(0);
+    expect(db.notificationPreference.findMany.mock.calls[0][0].where.userId.in).toEqual(expect.arrayContaining(['s', 'c']));
+    const student = queued.mock.calls.find((c) => c[0].to === 's@example.test')![0].html as string;
+    const counselor = queued.mock.calls.find((c) => c[0].to === 'c@example.test')![0].html as string;
+    expect(student).toContain('16:27');
+    expect(student).toContain('(Asia/Kolkata)');
+    expect(counselor).toContain('10:57 UTC');
+    expect(counselor).not.toContain('(');
+  });
+
+  it('still sends in the account zone when the preferences cannot be read', async () => {
+    all = [mk('a', +T0 + 57 * MIN)];
+    db.notificationPreference.findMany.mockRejectedValue(new Error('db down'));
+    await run(0);
+    const student = queued.mock.calls.find((c) => c[0].to === 's@example.test')![0].html as string;
+    expect(student).toContain('16:27');
+    expect(subjects()).toHaveLength(2);
   });
 
   it('puts the Time line after the greeting', async () => {

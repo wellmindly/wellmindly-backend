@@ -10,7 +10,8 @@ import { pushSessionsToStudents, sessionDedupeKey } from '../services/sessionPus
 import { env } from '../config/env';
 import { sendEmail, getOtpTemplate, getAccountDeletedTemplate, getCounselorUnavailableTemplate } from '../utils/mailer';
 import { queueEmail } from '../utils/emailQueue';
-import { formatEmailTime } from '../lib/emailTime';
+import { formatEmailTime, recipientTimeZones } from '../lib/emailTime';
+import { adoptAccountTimeZone, adoptableTimeZone } from '../services/accountTimeZone';
 import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
@@ -532,6 +533,10 @@ router.post('/login', async (req: Request, res: Response) => {
       return;
     }
 
+    // Optional device zone: fills in a student account still on the UTC default, for email times.
+    // Students only: counselors and staff choose their zone, and "UTC" can be a deliberate choice.
+    if (user.role === 'STUDENT') await adoptAccountTimeZone(user.id, user.timezone, req.body.timezone);
+
     const token = signToken({
       sub: user.id,
       email: user.email,
@@ -569,7 +574,7 @@ router.post('/login', async (req: Request, res: Response) => {
  * Traditional email/password registration for Students.
  */
 router.post('/register', async (req: Request, res: Response) => {
-  const { email, password, firstName, lastName, otp } = req.body;
+  const { email, password, firstName, lastName, otp, timezone } = req.body;
 
   if (!email || !password || !firstName || !lastName || !otp) {
     res.status(400).json({ error: 'All fields are required' });
@@ -621,6 +626,7 @@ router.post('/register', async (req: Request, res: Response) => {
     const bcrypt = require('bcrypt');
     const saltRounds = 10;
     const passwordHash = await bcrypt.hash(password, saltRounds);
+    const deviceZone = adoptableTimeZone(timezone);
 
     const user = await prisma.user.create({
       data: {
@@ -630,6 +636,8 @@ router.post('/register', async (req: Request, res: Response) => {
         lastName,
         role: 'STUDENT',
         universityId: university?.id ?? null,
+        // Optional device zone, for email times. Invalid or UTC-alias values keep the default.
+        ...(deviceZone ? { timezone: deviceZone } : {}),
       },
     });
 
@@ -694,6 +702,9 @@ router.get('/me', authenticateJWT, async (req: Request, res: Response) => {
       res.status(404).json({ error: 'User not found' });
       return;
     }
+
+    // Optional ?timezone= from the device: fills in a student account still on the UTC default.
+    if (user.role === 'STUDENT') await adoptAccountTimeZone(user.id, user.timezone, req.query.timezone);
 
     const eligibility = await isStudentEligible(user.email);
     const isVerified = eligibility.eligible || (user.university?.verified ?? false);
@@ -843,6 +854,7 @@ export async function notifyStudentsOfCancelledSessions(sessions: { id: string; 
       select: { id: true, email: true, firstName: true, timezone: true, deletedAt: true, role: true },
     });
     const byId = new Map(students.map((u) => [u.id, u]));
+    const zoneOf = await recipientTimeZones(students);
     for (const s of sessions) {
       const student = byId.get(s.studentId);
       if (!student || student.deletedAt || student.role !== 'STUDENT' || student.email.endsWith('@deleted.invalid')) continue;
@@ -850,7 +862,7 @@ export async function notifyStudentsOfCancelledSessions(sessions: { id: string; 
         queueEmail({
           to: student.email,
           subject: 'Your session has been cancelled',
-          html: getCounselorUnavailableTemplate({ name: student.firstName, when: formatEmailTime(s.startTime, student.timezone), bookingUrl }),
+          html: getCounselorUnavailableTemplate({ name: student.firstName, when: formatEmailTime(s.startTime, zoneOf(student)), bookingUrl }),
         });
       } catch (e: any) {
         console.error(`Counselor-deletion cancellation email not queued (session ${s.id}):`, e?.code || e?.name);
