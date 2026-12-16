@@ -18,7 +18,7 @@ export interface BookSessionParams {
 export async function bookSessionTransaction(params: BookSessionParams) {
   const { studentId, counselorId, startTimeUtc, endTimeUtc, ipAddress } = params;
 
-  return await prisma.$transaction(async (tx) => {
+  const { session, student, counselor, meetingLink } = await prisma.$transaction(async (tx) => {
     // 1. Verify counselor status is ACTIVE
     const counselor = await tx.counselorProfile.findUnique({
       where: { id: counselorId },
@@ -136,8 +136,20 @@ export async function bookSessionTransaction(params: BookSessionParams) {
       details: { counselorId, startTime: startTimeUtc, endTime: endTimeUtc },
     });
 
-    // 7. Queue async confirmation emails
-    const zoneOf = await recipientTimeZones([student, counselor.user], tx);
+    return { session, student, counselor, meetingLink };
+  }, {
+    // Concurrent bookings for one counselor queue on the advisory lock above;
+    // give queued requests time to finish instead of failing at the 5 s default.
+    maxWait: 10000,
+    timeout: 20000,
+  });
+
+  // 7. Queue the confirmation emails once the booking has committed. Outside the transaction on
+  // purpose: a failed read inside it (e.g. the preference lookup) aborts the Postgres transaction
+  // even when JS catches the error, so the booking would roll back; it would also run under the
+  // counselor's advisory lock. A failure here is logged and never undoes the booking.
+  try {
+    const zoneOf = await recipientTimeZones([student, counselor.user]);
     const studentTime = formatEmailTime(startTimeUtc, zoneOf(student));
     const counselorTime = formatEmailTime(startTimeUtc, zoneOf(counselor.user));
 
@@ -195,12 +207,9 @@ export async function bookSessionTransaction(params: BookSessionParams) {
         </div>
       `,
     });
+  } catch (e: any) {
+    console.error('Booking confirmation emails failed:', e?.code || e?.name);
+  }
 
-    return session;
-  }, {
-    // Concurrent bookings for one counselor queue on the advisory lock above;
-    // give queued requests time to finish instead of failing at the 5 s default.
-    maxWait: 10000,
-    timeout: 20000,
-  });
+  return session;
 }

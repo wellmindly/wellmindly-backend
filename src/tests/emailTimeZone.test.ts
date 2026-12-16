@@ -226,4 +226,18 @@ describe('the account zone from the device (optional, only fills the UTC default
   it('adoptAccountTimeZone never throws', async () => {
     expect(await adoptAccountTimeZone('no-such-user', 'UTC', 'Asia/Kolkata')).toBe(false);
   });
+
+  it('adoptAccountTimeZone writes nothing without the value it read (never overwrites a real zone)', async () => {
+    const u = await prisma.user.create({
+      data: { email: `${tag}-guard@example.test`, firstName: 'QA', lastName: 'Guard', role: 'STUDENT', timezone: 'Europe/Berlin' },
+    });
+    created.push(u.id);
+    // Before the fix, `timezone: undefined` dropped the filter and this replaced Europe/Berlin.
+    expect(await adoptAccountTimeZone(u.id, undefined, 'Asia/Kolkata')).toBe(false);
+    expect(await adoptAccountTimeZone(u.id, null, 'Asia/Kolkata')).toBe(false);
+    expect(await zone(u.id)).toBe('Europe/Berlin');
+    // A stale read does not overwrite either: the row no longer holds "UTC".
+    expect(await adoptAccountTimeZone(u.id, 'UTC', 'Asia/Kolkata')).toBe(false);
+    expect(await zone(u.id)).toBe('Europe/Berlin');
+  });
 });

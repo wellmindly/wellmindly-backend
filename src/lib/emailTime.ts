@@ -35,9 +35,12 @@ export function emailTimeZone(prefTimezone: string | null | undefined, userTimez
 type Recipient = { id?: string | null; timezone?: string | null };
 
 /**
- * Email zones for a set of recipients in one query; returns a lookup by recipient. Pass `db` to read
- * inside a transaction. Never throws: if the preferences cannot be read, each recipient gets their
- * account zone (or UTC).
+ * Email zones for a set of recipients in one query; returns a lookup by recipient. Never throws: if
+ * the preferences cannot be read, each recipient gets their account zone (or UTC).
+ *
+ * Call it outside any transaction, after the change the email describes has committed. Never pass
+ * a transaction client as `db`: a failed statement aborts the Postgres transaction even though the
+ * error is caught here, so the commit fails and the change rolls back. `db` exists for tests.
  */
 export async function recipientTimeZones(
   users: Recipient[],
