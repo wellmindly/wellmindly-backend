@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { bandLabelForResult } from '../lib/wellbeing';
+import { emotionalBandForResult, storedMaxScore } from '../lib/quizScoring';
 
 // Product rule: nothing shown to a university may describe fewer than 10 students.
 // Below this a university admin could work out an individual student's results from
@@ -163,8 +164,11 @@ router.get(
         },
         orderBy: { completedAt: 'asc' },
       });
-      // Belt and braces: nothing from today, whatever the query returned.
-      const results = fetched.filter((r) => r.completedAt < cutoff);
+      // Belt and braces: nothing from today, whatever the query returned. The Emotional
+      // check-in is measured on the scoring code's scale (30), not the Quiz row's (storedMaxScore).
+      const results = fetched
+        .filter((r) => r.completedAt < cutoff)
+        .map((r) => ({ ...r, quiz: { ...r.quiz, maxScore: storedMaxScore(r.quiz) } }));
 
       const totalSubmissions = results.length;
 
@@ -176,33 +180,6 @@ router.get(
       // Distinct participants. Everything below is gated on this reaching the minimum.
       const participatingStudentIds = new Set(results.map((r) => r.userId));
       const suppressed = participatingStudentIds.size < MIN_COHORT_SIZE;
-
-      // Classification distribution. The label is derived from score and quiz here,
-      // never read from QuizResult.classification: that column holds client-supplied
-      // text plus the student's answers and AI feedback. Bands with fewer than the
-      // minimum students are merged into one "Other" cell, which is itself kept at
-      // the minimum (see partitionCells), so no cell can be derived by subtraction.
-      const bandCells = new Map<string, { label: string; submissions: number; students: Set<string> }>();
-      for (const r of results) {
-        const label = bandLabelForResult(r.quiz, r.overallScore);
-        const cell = bandCells.get(label) || { label, submissions: 0, students: new Set<string>() };
-        cell.submissions += 1;
-        cell.students.add(r.userId);
-        bandCells.set(label, cell);
-      }
-      const bands = partitionCells([...bandCells.values()]);
-      const distributionRows = bands.shown.map((c) => ({ label: c.label, count: c.submissions }));
-      if (bands.hidden.length > 0 && bands.shown.length > 0) {
-        distributionRows.push({ label: OTHER_LABEL, count: bands.hidden.reduce((s, c) => s + c.submissions, 0) });
-      }
-      // A lone "Other" cell says nothing, so it is dropped.
-      const classificationDistribution = distributionRows.length > 1 || bands.hidden.length === 0
-        ? distributionRows.map((row) => ({
-            label: row.label,
-            count: roundTo5(row.count),
-            percentage: totalSubmissions > 0 ? roundTo5((row.count / totalSubmissions) * 100) : 0,
-          }))
-        : [];
 
       // Per-quiz cluster metrics (anonymous aggregates only)
       const quizMap: Record<string, { quizId: string; title: string; category: string; maxScore: number; scores: number[]; students: Set<string> }> = {};
@@ -224,9 +201,61 @@ router.get(
       // A quiz taken by fewer than the minimum distinct students is left out, and the
       // omitted quizzes together also cover at least the minimum (or none), so
       // totalSubmissions minus the listed quizzes cannot expose a small group.
+      const listedQuizzes = partitionCells(Object.values(quizMap)).shown;
+      const listedIds = new Set(listedQuizzes.map((q) => q.quizId));
+
+      // Classification distribution. The label is derived from score and quiz here,
+      // never read from QuizResult.classification: that column holds client-supplied
+      // text plus the student's answers and AI feedback.
+      //
+      // Cells are per quiz and band, and suppression runs per quiz, because each listed
+      // quiz's total is published: total minus that quiz's shown bands must never be a
+      // group under the minimum. So:
+      //  - a listed quiz's hidden bands cover at least the minimum distinct students on
+      //    their own, or none (partitionCells within the quiz, which folds in that quiz's
+      //    smallest shown band when needed);
+      //  - every band of an omitted quiz is hidden, so the omitted quizzes reach "Other"
+      //    only as a whole, which the quiz split above keeps at the minimum or empty.
+      // "Other" is the sum of those parts, each of which is empty or at least the minimum,
+      // so neither "Other" nor any total minus shown cells can isolate a smaller group.
+      // Shown cells with the same label (from different quizzes) are added together.
+      type BandCell = { label: string; submissions: number; students: Set<string> };
+      const cellsByQuiz = new Map<string, Map<string, BandCell>>();
+      for (const r of results) {
+        const label = emotionalBandForResult(r.quiz, r.overallScore) ?? bandLabelForResult(r.quiz, r.overallScore);
+        const quizCells = cellsByQuiz.get(r.quizId) || new Map<string, BandCell>();
+        const cell = quizCells.get(label) || { label, submissions: 0, students: new Set<string>() };
+        cell.submissions += 1;
+        cell.students.add(r.userId);
+        quizCells.set(label, cell);
+        cellsByQuiz.set(r.quizId, quizCells);
+      }
+      const shownByLabel = new Map<string, number>();
+      let hiddenSubmissions = 0;
+      for (const [quizId, quizCells] of cellsByQuiz) {
+        const cells = [...quizCells.values()];
+        const { shown, hidden } = listedIds.has(quizId) ? partitionCells(cells) : { shown: [], hidden: cells };
+        for (const c of shown) shownByLabel.set(c.label, (shownByLabel.get(c.label) || 0) + c.submissions);
+        hiddenSubmissions += hidden.reduce((sum, c) => sum + c.submissions, 0);
+      }
+      const distributionRows = [...shownByLabel]
+        .map(([label, count]) => ({ label, count }))
+        .sort((x, y) => y.count - x.count || x.label.localeCompare(y.label));
+      if (hiddenSubmissions > 0 && distributionRows.length > 0) {
+        distributionRows.push({ label: OTHER_LABEL, count: hiddenSubmissions });
+      }
+      // A lone "Other" cell says nothing, so it is dropped.
+      const classificationDistribution = distributionRows.length > 1 || hiddenSubmissions === 0
+        ? distributionRows.map((row) => ({
+            label: row.label,
+            count: roundTo5(row.count),
+            percentage: totalSubmissions > 0 ? roundTo5((row.count / totalSubmissions) * 100) : 0,
+          }))
+        : [];
+
       // min/max are never sent: the lowest or highest score in a group is by
       // definition one identifiable student's score.
-      const quizMetrics = partitionCells(Object.values(quizMap)).shown.map((data) => ({
+      const quizMetrics = listedQuizzes.map((data) => ({
         quizId: data.quizId,
         title: data.title,
         category: data.category,

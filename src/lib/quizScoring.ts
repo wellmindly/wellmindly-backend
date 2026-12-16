@@ -50,6 +50,26 @@ export function knownQuizForTitle(title: unknown): KnownQuiz | null {
   return null;
 }
 
+/**
+ * The maximum a stored Emotional check-in result is scored out of. Since #57 the server scores
+ * it (scoreEmotional: six questions, 1-5 each), so its scale is KNOWN_QUIZZES.emotional (30),
+ * whatever the Quiz row says: the seed's row says 35 (it seeds seven questions). Every other
+ * quiz keeps its row's maximum (older wellbeing rows, e.g. "PHQ-9 Screening", may be on another
+ * scale). Reads only; no stored data changes.
+ */
+export function storedMaxScore(quiz: { title: string; maxScore: number }): number {
+  return knownQuizForTitle(quiz.title)?.kind === 'emotional' ? KNOWN_QUIZZES.emotional.maxScore : quiz.maxScore;
+}
+
+/**
+ * The band a university sees for one Emotional check-in result. This check-in is higher-is-better
+ * (30 = feeling steady), unlike the wellbeing bands, where a higher share is heavier, so it takes
+ * the same label the student was shown (emotionalLabelFor). Null for any other quiz.
+ */
+export function emotionalBandForResult(quiz: { title: string }, overallScore: number): string | null {
+  return knownQuizForTitle(quiz.title)?.kind === 'emotional' ? emotionalLabelFor(overallScore) : null;
+}
+
 /* ------------------------------------------------------------ definitions */
 
 interface ProfileDef {

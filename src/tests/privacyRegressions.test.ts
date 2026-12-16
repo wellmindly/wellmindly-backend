@@ -60,8 +60,9 @@ describe('University metrics privacy', () => {
     expect(res.status).toBe(200);
     expect(res.body.suppressed).toBe(false);
     const labels = res.body.classificationDistribution.map((d: any) => d.label).sort();
-    // Stored labels 'Steady' / 'Doing Well' were client text; the band comes from the score.
-    expect(labels).toEqual(['A demanding stretch']);
+    // Stored labels 'Steady' / 'Doing Well' were client text; the band comes from the score
+    // (20 on the Emotional check-in's 6-30 scale, as quizScoring.ts labels it).
+    expect(labels).toEqual(['Mostly okay']);
     const body = JSON.stringify(res.body);
     expect(body).not.toContain('private headline');
     expect(body).not.toContain('responses');

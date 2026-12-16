@@ -16,13 +16,20 @@ import { signToken } from '../lib/jwt';
 const token = signToken({ sub: 'u-1', email: 'u@example.test', role: 'UNIVERSITY', universityId: 'uni-1' });
 const get = () => request(app).get('/api/university/metrics').set('Authorization', `Bearer ${token}`);
 
+type Q = { title: string; category: string; maxScore: number };
 const RESULTS = { mood: 'mood', other: 'other' };
-type R = { student: number; score: number; day?: string; at?: string; quizId?: string; label?: string };
+type R = { student: number; score: number; day?: string; at?: string; quizId?: string; label?: string; quiz?: Q };
 
 /** Applies the `{ lt }` date filter the route puts in its query, so the mock behaves like the database. */
 const before = (where: any, field: string, value: Date) => !where?.[field]?.lt || value < where[field].lt;
 
-function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}) {
+/**
+ * The k=10 tests below use a quiz with no scoring-code scale, so the row's maximum (35) and
+ * the wellbeing percent bands apply. The Emotional check-in has its own tests further down.
+ */
+const PLAIN_QUIZ: Q = { title: 'Practice quiz', category: 'Wellbeing', maxScore: 35 };
+
+function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}, quiz: Q = PLAIN_QUIZ) {
   db.university.findUnique.mockResolvedValue({ id: 'uni-1', name: 'Test U', domain: 'u.test', verified: true });
   const users = Array.from({ length: students }, (_, i) => ({
     id: `s${i}`,
@@ -38,7 +45,7 @@ function mockData(students: number, rows: R[], newStudentsAt: Record<number, str
     overallScore: r.score,
     completedAt: new Date(r.at ?? `${r.day ?? '2026-11-02'}T10:00:00Z`),
     classification: JSON.stringify({ classification: r.label ?? 'whatever', answers: { secret: i } }),
-    quiz: { id: r.quizId ?? RESULTS.mood, title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 },
+    quiz: { id: r.quizId ?? RESULTS.mood, ...(r.quiz ?? quiz) },
   }));
   db.quizResult.findMany.mockImplementation(async ({ where }: any) =>
     all.filter((r) => before(where, 'completedAt', r.completedAt))
@@ -280,5 +287,164 @@ describe('university figures: rounded and updated daily', () => {
     expect(b.totalSubmissions).toBeNull();
     expect(b.participatingStudents).toBeNull();
     expect(b.classificationDistribution).toEqual([]);
+  });
+});
+
+describe('university Emotional check-in: scale and band from the scoring code', () => {
+  beforeEach(() => vi.clearAllMocks());
+  // The seed's Quiz row says 35; the server scores six questions of 1-5 (quizScoring.ts), so 30.
+  const SEEDED_ROW: Q = { title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 };
+
+  it('reports the check-in out of 30, not the Quiz row\'s 35', async () => {
+    mockData(30, many(10, () => ({ score: 24 })), {}, SEEDED_ROW);
+    const [metric] = (await get()).body.quizMetrics;
+    expect(metric.title).toBe('Emotional check-in');
+    expect(metric.maxScore).not.toBe(35); // the old (wrong) value, read from the row
+    expect(metric.maxScore).toBe(30);
+    expect(metric.averageScore).toBe(25); // scores are untouched (24, rounded to 5)
+  });
+
+  it('is also 30 when the row already says 30, and matches the title case-insensitively', async () => {
+    mockData(30, many(10, () => ({ score: 24 })), {}, { ...SEEDED_ROW, title: ' emotional CHECK-IN ', maxScore: 30 });
+    expect((await get()).body.quizMetrics[0].maxScore).toBe(30);
+  });
+
+  it('leaves other quizzes on their row\'s maximum', async () => {
+    mockData(30, many(10, () => ({ score: 10 })), {}, { title: 'Mental load', category: 'Mind & mood', maxScore: 20 });
+    expect((await get()).body.quizMetrics[0].maxScore).toBe(20);
+  });
+
+  it('bands check-ins the way the student saw them: higher is better', async () => {
+    // 12 students at 28/30 (feeling steady), 12 at 8/30 (a heavy stretch).
+    mockData(40, many(24, (i) => ({ score: i < 12 ? 28 : 8 })), {}, SEEDED_ROW);
+    const labels = (await get()).body.classificationDistribution.map((d: any) => d.label).sort();
+    // Before: 28/35 = 80% read as "A heavy couple of weeks" and 8/35 = 23% as
+    // "Some rough patches", the opposite of what each student was shown.
+    expect(labels).not.toContain('A heavy couple of weeks');
+    expect(labels).toEqual(['A heavy stretch', 'Feeling steady']);
+  });
+
+  it('puts a score of 20 in "Mostly okay" (58% of the 6-30 range)', async () => {
+    mockData(30, many(10, () => ({ score: 20 })), {}, SEEDED_ROW);
+    expect((await get()).body.classificationDistribution).toEqual([{ label: 'Mostly okay', count: 10, percentage: 100 }]);
+  });
+
+  it('keeps k=10 and complementary suppression for check-in bands', async () => {
+    // 12 "Feeling steady" (28), 9 "A heavy stretch" (8): the 9 must not be shown or derivable.
+    mockData(40, many(21, (i) => ({ score: i < 12 ? 28 : 8 })), {}, SEEDED_ROW);
+    const b = (await get()).body;
+    expect(b.minCohortSize).toBe(10);
+    const d = b.classificationDistribution;
+    expect(d.map((x: any) => x.label)).not.toContain('A heavy stretch');
+    const shown = d.filter((x: any) => !x.label.startsWith('Other'));
+    const remainder = 21 - shown.reduce((s: number, x: any) => s + x.count, 0);
+    expect(remainder === 0 || remainder >= 10).toBe(true);
+
+    // Two small re-banded cells (5 + 5) are shown only together, as "Other" of 10.
+    mockData(40, many(22, (i) => ({ score: i < 12 ? 28 : i < 17 ? 8 : 20 })), {}, SEEDED_ROW);
+    const grouped = (await get()).body.classificationDistribution;
+    expect(grouped.map((x: any) => x.label).sort()).toEqual(['Feeling steady', 'Other (grouped to protect privacy)']);
+    expect(grouped.find((x: any) => x.label.startsWith('Other')).count).toBe(10);
+
+    // 5 + 4 hidden is under 10, so the visible band is folded in too and nothing is shown.
+    mockData(40, many(21, (i) => ({ score: i < 12 ? 28 : i < 17 ? 8 : 20 })), {}, SEEDED_ROW);
+    expect((await get()).body.classificationDistribution).toEqual([]);
+
+    mockData(30, many(9, () => ({ score: 28 })), {}, SEEDED_ROW);
+    const small = (await get()).body;
+    expect(small.suppressed).toBe(true);
+    expect(small.quizMetrics).toEqual([]);
+    expect(small.classificationDistribution).toEqual([]);
+  });
+});
+
+describe('university bands: suppression per quiz (review of #97)', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const EMOTIONAL: Q = { title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 };
+  const WELLBEING: Q = { title: 'Wellbeing check-in', category: 'Self-check', maxScore: 15 };
+  const EMOTIONAL_LABELS = ['Feeling steady', 'Mostly okay', 'Running a bit low', 'A heavy stretch'];
+  const WELLBEING_LABELS = ['A steady couple of weeks', 'Some rough patches', 'A demanding stretch', 'A heavy couple of weeks'];
+  const OTHER = 'Other (grouped to protect privacy)';
+
+  /** One result per student: `groups` are [quiz, quizId, score, how many students]. */
+  function scenario(groups: [Q, string, number, number][]): R[] {
+    const rows: R[] = [];
+    for (const [quiz, quizId, score, n] of groups) {
+      for (let i = 0; i < n; i++) rows.push({ student: rows.length, score, quizId, quiz, day: '2026-11-02' });
+    }
+    return rows;
+  }
+
+  /** What a university can work out by subtraction from one response. Every figure must be 0 or at least 10. */
+  function derivable(body: any, quizLabels: Record<string, string[]>): number[] {
+    const d: { label: string; count: number }[] = body.classificationDistribution;
+    const band = (label: string) => d.find((x) => x.label === label)?.count ?? 0;
+    const out: number[] = [];
+    let listedRemainders = 0;
+    for (const q of body.quizMetrics) {
+      if (d.length === 0) break;
+      const remainder = q.totalSubmissions - quizLabels[q.quizId].reduce((sum, l) => sum + band(l), 0);
+      out.push(remainder);
+      listedRemainders += remainder;
+    }
+    const listedTotal = body.quizMetrics.reduce((sum: number, q: any) => sum + q.totalSubmissions, 0);
+    out.push(body.totalSubmissions - listedTotal); // the omitted quizzes
+    if (d.length > 0) {
+      out.push(band(OTHER));
+      out.push(band(OTHER) - listedRemainders); // the omitted quizzes' share of "Other"
+    }
+    return out;
+  }
+  const safe = (n: number) => n === 0 || n >= 10;
+
+  it("the reviewer's repro: no instrument's hidden band can be recovered", async () => {
+    mockData(100, scenario([
+      [EMOTIONAL, 'emo', 28, 20], [EMOTIONAL, 'emo', 20, 15], [EMOTIONAL, 'emo', 15, 10], [EMOTIONAL, 'emo', 8, 5],
+      [WELLBEING, 'wb', 2, 10], [WELLBEING, 'wb', 6, 5],
+    ]));
+    const b = (await get()).body;
+    const labels = { emo: EMOTIONAL_LABELS, wb: WELLBEING_LABELS };
+    // Before: Emotional 50 - (20 + 15 + 10) = 5 in "A heavy stretch"; Wellbeing 15 - 10 = 5.
+    for (const n of derivable(b, labels)) expect(safe(n), `derivable figure ${n}`).toBe(true);
+    const shown = Object.fromEntries(b.classificationDistribution.map((x: any) => [x.label, x.count]));
+    expect(shown['A heavy stretch']).toBeUndefined();
+    expect(shown['Some rough patches']).toBeUndefined();
+    // Each quiz folded its own smallest band in: Emotional's 10 and Wellbeing's 10.
+    expect(shown['Running a bit low']).toBeUndefined();
+    expect(shown['A steady couple of weeks']).toBeUndefined();
+    expect(shown).toEqual({ 'Feeling steady': 20, 'Mostly okay': 15, [OTHER]: 30 });
+    expect(b.quizMetrics.map((q: any) => [q.quizId, q.totalSubmissions])).toEqual([['emo', 50], ['wb', 15]]);
+  });
+
+  it('a quiz left out of quizMetrics has all its bands in "Other"', async () => {
+    // Emotional 20, Wellbeing 12, Mental load 9. Mental load is too small to list, so the
+    // smallest listed quiz (Wellbeing) is left out with it; neither shows a band of its own.
+    mockData(100, scenario([[EMOTIONAL, 'emo', 28, 20], [WELLBEING, 'wb', 2, 12], [{ title: 'Mental load', category: 'Mind & mood', maxScore: 20 }, 'ml', 19, 9]]));
+    const b = (await get()).body;
+    expect(b.quizMetrics.map((q: any) => q.quizId)).toEqual(['emo']);
+    const shown = Object.fromEntries(b.classificationDistribution.map((x: any) => [x.label, x.count]));
+    expect(shown).toEqual({ 'Feeling steady': 20, [OTHER]: 20 });
+  });
+
+  it('property: for every quiz, total minus shown bands is 0 or at least 10', async () => {
+    // Deterministic pseudo-random scenarios; group sizes are multiples of 5 so the
+    // rounding to 5 hides nothing and every subtraction is exact.
+    let seed = 97;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const sizes = [0, 5, 5, 10, 15, 20];
+    const emoScores = [28, 20, 15, 8];
+    const wbScores = [2, 6, 10, 14];
+    for (let run = 0; run < 150; run++) {
+      const groups: [Q, string, number, number][] = [];
+      for (const sc of emoScores) groups.push([EMOTIONAL, 'emo', sc, sizes[Math.floor(rand() * sizes.length)]]);
+      for (const sc of wbScores) groups.push([WELLBEING, 'wb', sc, sizes[Math.floor(rand() * sizes.length)]]);
+      const rows = scenario(groups);
+      mockData(rows.length + 20, rows);
+      const b = (await get()).body;
+      if (b.suppressed) continue;
+      for (const n of derivable(b, { emo: EMOTIONAL_LABELS, wb: WELLBEING_LABELS })) {
+        expect(safe(n), `run ${run}: ${JSON.stringify(groups.map((g) => [g[1], g[2], g[3]]))} gives ${n}`).toBe(true);
+      }
+    }
   });
 });
