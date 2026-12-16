@@ -7,6 +7,7 @@ import { sendEmail } from '../../utils/mailer';
 import { queueEmail } from '../../utils/emailQueue';
 import { logAuditEvent } from '../../utils/auditLogger';
 import { escapeHtml } from '../../utils/escapeHtml';
+import { formatEmailTime, recipientTimeZonesById } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
 import { parsePagination } from '../../utils/pagination';
 import { anonymiseCounselor } from '../auth';
@@ -462,7 +463,9 @@ router.put('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respon
   // Both sides have this hour in their calendar and neither is looking at the
   // admin panel. Without a notification the student joins an empty Jitsi room and
   // the counselor waits for someone who is never coming.
-  const when = updated.startTime.toUTCString();
+  const zoneOf = await recipientTimeZonesById([updated.studentId, updated.counselor.userId]);
+  const whenStudent = formatEmailTime(updated.startTime, zoneOf(updated.studentId));
+  const whenCounselor = formatEmailTime(updated.startTime, zoneOf(updated.counselor.userId));
   const cancelReason = reason || 'Cancelled by a WellMindly administrator';
 
   queueEmail({
@@ -472,7 +475,7 @@ router.put('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respon
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
         <h2 style="color: #4f46e5; margin-top: 0;">Session Cancelled</h2>
         <p>Hello <strong>${escapeHtml(updated.student.firstName)}</strong>,</p>
-        <p>Your session with ${escapeHtml(updated.counselor.user.firstName)} ${escapeHtml(updated.counselor.user.lastName)} on <strong>${when}</strong> has been cancelled.</p>
+        <p>Your session with ${escapeHtml(updated.counselor.user.firstName)} ${escapeHtml(updated.counselor.user.lastName)} on <strong>${whenStudent}</strong> has been cancelled.</p>
         <p style="margin: 4px 0;"><strong>Reason:</strong> ${escapeHtml(cancelReason)}</p>
         <p>You can book a new time from your dashboard whenever you are ready.</p>
       </div>
@@ -486,7 +489,7 @@ router.put('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respon
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
         <h2 style="color: #4f46e5; margin-top: 0;">Session Cancelled</h2>
         <p>Hello <strong>${escapeHtml(updated.counselor.user.firstName)}</strong>,</p>
-        <p>Your session with ${escapeHtml(updated.student.firstName)} ${escapeHtml(updated.student.lastName)} on <strong>${when}</strong> has been cancelled by an administrator.</p>
+        <p>Your session with ${escapeHtml(updated.student.firstName)} ${escapeHtml(updated.student.lastName)} on <strong>${whenCounselor}</strong> has been cancelled by an administrator.</p>
         <p style="margin: 4px 0;"><strong>Reason:</strong> ${escapeHtml(cancelReason)}</p>
       </div>
     `,
@@ -631,6 +634,9 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
 
   // Same reasoning as the cancel route: the old hour is gone from the calendar and
   // nobody outside the admin panel knows the session moved.
+  const zoneOf = await recipientTimeZonesById([updated.studentId, updated.counselor.userId]);
+  const studentZone = zoneOf(updated.studentId);
+  const counselorZone = zoneOf(updated.counselor.userId);
   queueEmail({
     to: updated.student.email,
     subject: 'Your WellMindly counseling session has been rescheduled',
@@ -639,8 +645,8 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
         <h2 style="color: #4f46e5; margin-top: 0;">New Session Time</h2>
         <p>Hello <strong>${escapeHtml(updated.student.firstName)}</strong>,</p>
         <p>Your session with ${escapeHtml(updated.counselor.user.firstName)} ${escapeHtml(updated.counselor.user.lastName)} has been moved.</p>
-        <p style="margin: 4px 0;"><strong>Previous time:</strong> ${existingSession.startTime.toUTCString()}</p>
-        <p style="margin: 4px 0;"><strong>New time:</strong> ${newStart.toUTCString()}</p>
+        <p style="margin: 4px 0;"><strong>Previous time:</strong> ${formatEmailTime(existingSession.startTime, studentZone)}</p>
+        <p style="margin: 4px 0;"><strong>New time:</strong> ${formatEmailTime(newStart, studentZone)}</p>
         ${updated.meetingLink ? `<p style="margin: 16px 0;"><a href="${updated.meetingLink}" style="background-color: #4f46e5; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">Join Session</a></p>` : ''}
       </div>
     `,
@@ -654,8 +660,8 @@ router.put('/sessions/:id/reschedule', async (req: AuthenticatedRequest, res: Re
         <h2 style="color: #4f46e5; margin-top: 0;">New Session Time</h2>
         <p>Hello <strong>${escapeHtml(updated.counselor.user.firstName)}</strong>,</p>
         <p>Your session with ${escapeHtml(updated.student.firstName)} ${escapeHtml(updated.student.lastName)} has been moved by an administrator.</p>
-        <p style="margin: 4px 0;"><strong>Previous time:</strong> ${existingSession.startTime.toUTCString()}</p>
-        <p style="margin: 4px 0;"><strong>New time:</strong> ${newStart.toUTCString()}</p>
+        <p style="margin: 4px 0;"><strong>Previous time:</strong> ${formatEmailTime(existingSession.startTime, counselorZone)}</p>
+        <p style="margin: 4px 0;"><strong>New time:</strong> ${formatEmailTime(newStart, counselorZone)}</p>
       </div>
     `,
   });

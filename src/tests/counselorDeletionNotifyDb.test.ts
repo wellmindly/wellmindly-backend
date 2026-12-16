@@ -53,11 +53,13 @@ async function mkStudent(opts: { timezone?: string; sessionReminders?: boolean; 
   });
   userIds.push(u.id);
   await prisma.deviceToken.create({ data: { userId: u.id, token: `${tag}:${k}:APA91b-${'z'.repeat(40)}`, platform: 'android' } });
-  // Quiet hours (in UTC) placed away from the real clock, so the push outcome never depends on it.
-  const h = new Date().getUTCHours();
+  // Quiet hours placed away from the real clock (in the student's zone, which the preference
+  // holds, as on a device), so the push outcome never depends on it. Emails use the same zone.
+  const zone = opts.timezone ?? 'UTC';
+  const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
   const hh = (x: number) => `${String(x % 24).padStart(2, '0')}:00`;
   await prisma.notificationPreference.create({
-    data: { userId: u.id, timezone: 'UTC', quietHoursStart: hh(h + 2), quietHoursEnd: hh(h + 3), sessionReminders: opts.sessionReminders ?? true },
+    data: { userId: u.id, timezone: zone, quietHoursStart: hh(h + 2), quietHoursEnd: hh(h + 3), sessionReminders: opts.sessionReminders ?? true },
   });
   return u;
 }

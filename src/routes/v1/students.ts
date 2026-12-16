@@ -10,7 +10,7 @@ import { escapeHtml } from '../../utils/escapeHtml';
 import { isStudentEligible } from '../../services/accessControl';
 import { buildJitsiMeetingLink } from '../../utils/jitsi';
 import { expertiseFields } from '../../lib/expertiseAreas';
-import { formatEmailTime } from '../../lib/emailTime';
+import { formatEmailTime, recipientTimeZones } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
 import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
 
@@ -315,8 +315,9 @@ router.post('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respo
   });
 
   // Queue async cancellation emails
-  const studentTime = formatEmailTime(session.startTime, session.student.timezone);
-  const counselorTime = formatEmailTime(session.startTime, session.counselor.user.timezone);
+  const zoneOf = await recipientTimeZones([session.student, session.counselor.user]);
+  const studentTime = formatEmailTime(session.startTime, zoneOf(session.student));
+  const counselorTime = formatEmailTime(session.startTime, zoneOf(session.counselor.user));
   const studentReason = reason || 'Cancelled by student';
 
   // Notification to student

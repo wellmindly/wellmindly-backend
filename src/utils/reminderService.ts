@@ -2,7 +2,7 @@ import prisma from '../lib/prisma';
 import { queueEmail } from './emailQueue';
 import { escapeHtml } from './escapeHtml';
 import { buildJitsiMeetingLink } from './jitsi';
-import { formatEmailTime } from '../lib/emailTime';
+import { formatEmailTime, recipientTimeZones } from '../lib/emailTime';
 import { pushSessionToStudent, sessionDedupeKey } from '../services/sessionPushes';
 import { runQuizNudges } from '../services/quizNudges';
 
@@ -114,7 +114,7 @@ export function createReminderRunner() {
             console.error('[ReminderScheduler Error]: could not claim a reminder', err);
           }
           if (claimed) {
-            sendSessionReminder(session, r.text);
+            await sendSessionReminder(session, r.text);
             // After the emails are queued; one student at a time and never throws.
             if (r.kind === '1h' || r.kind === '10m') {
               await pushSessionToStudent(
@@ -187,7 +187,8 @@ export async function checkAndSendReminders(now: Date = new Date()): Promise<voi
   return defaultRunner.check(now);
 }
 
-function sendSessionReminder(session: any, windowText: string): void {
+async function sendSessionReminder(session: any, windowText: string): Promise<void> {
+  const zoneOf = await recipientTimeZones([session.student, session.counselor.user]);
   const studentEmail = session.student.email;
   const counselorEmail = session.counselor.user.email;
   const meetingLink = session.meetingLink;
@@ -212,7 +213,7 @@ function sendSessionReminder(session: any, windowText: string): void {
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Counseling Session</h2>
         <p>Hello <strong>${escapeHtml(session.student.firstName)}</strong>,</p>
-        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.student.timezone)}</p>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, zoneOf(session.student))}</p>
         <p>Your session with <strong>${escapeHtml(session.counselor.user.firstName)} ${escapeHtml(session.counselor.user.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         ${
           studentMeetingLink
@@ -234,7 +235,7 @@ function sendSessionReminder(session: any, windowText: string): void {
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
         <h2 style="color: #4f46e5;">Upcoming Student Session</h2>
         <p>Hello <strong>${escapeHtml(session.counselor.user.firstName)}</strong>,</p>
-        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, session.counselor.user.timezone)}</p>
+        <p style="margin: 4px 0;"><strong>Time:</strong> ${formatEmailTime(session.startTime, zoneOf(session.counselor.user))}</p>
         <p>Your counseling session with <strong>${escapeHtml(session.student.firstName)} ${escapeHtml(session.student.lastName)}</strong> starts in <strong>${windowText}</strong>.</p>
         ${
           counselorMeetingLink
