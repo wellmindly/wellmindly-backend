@@ -14,7 +14,6 @@ import {
 } from '../services/talkEscalation';
 import {
   isCrisisFlagged,
-  crisisFlaggedIds,
   parseOutreachNote,
   crisisApprovalAudit,
   OUTREACH_NOTE_REQUIRED_ERROR,
@@ -39,6 +38,7 @@ import {
 } from '../services/accessControl';
 import adminSharedRouter from './adminShared';
 import { appendModerationLog } from '../services/adminSharedState';
+import { loadModerationQueue, moderationQueueWhere } from '../services/moderationQueue';
 import { pushTalkReply } from '../services/talkPushes';
 
 const router = Router();
@@ -553,12 +553,9 @@ router.get(
 
       const totalNotes = await prisma.talkNote.count();
       const totalReplies = await prisma.talkReply.count();
-      const flaggedNotes = await prisma.talkNote.count({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } }
-      });
-      const flaggedReplies = await prisma.talkReply.count({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } }
-      });
+      const queue = await moderationQueueWhere();
+      const flaggedNotes = await prisma.talkNote.count({ where: queue.notes });
+      const flaggedReplies = await prisma.talkReply.count({ where: queue.replies });
       const totalRooms = await prisma.talkRoom.count();
 
       res.status(200).json({
@@ -694,35 +691,14 @@ router.get(
   authorizeRoles('ADMIN'),
   async (_req: Request, res: Response) => {
     try {
-      const flaggedNotes = await prisma.talkNote.findMany({
-        // Reported-but-visible notes too: one non-safety report only hides a
-        // note for its reporter, so admins must see it before a second report.
-        where: {
-          OR: [
-            { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
-            { isReported: true, status: TalkStatus.APPROVED },
-          ],
-        },
-        include: { room: true },
-        orderBy: { createdAt: 'desc' }
-      });
-
-      const flaggedReplies = await prisma.talkReply.findMany({
-        where: { status: { in: [TalkStatus.FLAGGED, TalkStatus.REJECTED] } },
-        include: { note: { include: { room: true } } },
-        orderBy: { createdAt: 'desc' }
-      });
-
-      // isCrisis per item, so the console can mark crisis posts and ask for an
-      // outreach note before approving. Same signals as the approval check.
-      const [crisisNotes, crisisReplies] = await Promise.all([
-        crisisFlaggedIds('TalkNote', flaggedNotes),
-        crisisFlaggedIds('TalkReply', flaggedReplies),
-      ]);
-
+      // Triage order, capped per list (crisis posts are never cut), with isCrisis per item so the
+      // console can mark crisis posts and ask for an outreach note before approving.
+      const queue = await loadModerationQueue();
       res.status(200).json({
-        flaggedNotes: flaggedNotes.map((n) => ({ ...n, isCrisis: crisisNotes.has(n.id) })),
-        flaggedReplies: flaggedReplies.map((r) => ({ ...r, isCrisis: crisisReplies.has(r.id) })),
+        flaggedNotes: queue.notes,
+        flaggedReplies: queue.replies,
+        // The true queue size; the lists above can be shorter ("showing N of M").
+        totals: queue.totals,
       });
     } catch (error) {
       console.error('Error fetching flagged content:', error);
@@ -894,15 +870,19 @@ router.post(
 
       if (type === 'note') {
         if (action === 'APPROVE') {
+          // Clearing isReported is what takes a user-reported note off the queue
+          // (same as POST /api/talk/moderation/:type/:itemId/resolve).
           const update = prisma.talkNote.update({
             where: { id },
-            data: { status: TalkStatus.APPROVED, moderationReason: null }
+            data: { status: TalkStatus.APPROVED, moderationReason: null, isReported: false }
           });
           if (crisisAudit) await prisma.$transaction([update, crisisAudit]);
           else await update;
         } else if (action === 'REJECT') {
           await prisma.talkNote.update({
             where: { id },
+            // isReported stays: for a note with no student report behind it, it is the
+            // crisis signal (crisisFlaggedIds) that makes a later APPROVE need an outreach note.
             data: { status: TalkStatus.REJECTED }
           });
         } else if (action === 'DELETE') {
