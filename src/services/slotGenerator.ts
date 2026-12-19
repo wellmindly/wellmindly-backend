@@ -14,7 +14,7 @@ type BookedSession = Awaited<ReturnType<typeof prisma.counselorSession.findMany>
 
 /**
  * Pure slot computation for one counselor from already-loaded rows.
- * Layer 1: recurring rules (or default 08:00 - 18:00 UTC), Layer 2: exceptions,
+ * Layer 1: recurring rules (a weekday without a rule has no slots), Layer 2: exceptions,
  * Layer 3: active booked sessions.
  */
 function computeSlots(
@@ -54,19 +54,8 @@ function computeSlots(
           slotStart = slotEnd;
         }
       }
-    } else {
-      // Default working hours: 08:00 to 18:00 UTC with fixed 1-hour slots
-      let slotStart = new Date(Date.UTC(curr.getUTCFullYear(), curr.getUTCMonth(), curr.getUTCDate(), 8, 0));
-      const windowEnd = new Date(Date.UTC(curr.getUTCFullYear(), curr.getUTCMonth(), curr.getUTCDate(), 18, 0));
-
-      while (slotStart < windowEnd) {
-        const slotEnd = new Date(slotStart.getTime() + 60 * 60 * 1000); // 1 hour
-        if (slotEnd <= windowEnd) {
-          candidateSlots.push({ start: slotStart, end: slotEnd });
-        }
-        slotStart = slotEnd;
-      }
     }
+    // A weekday with no availability rule is not available: no default hours.
 
     curr.setUTCDate(curr.getUTCDate() + 1);
   }
