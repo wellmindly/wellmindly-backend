@@ -11,7 +11,7 @@
  */
 export const POLICY_VERSIONS = {
   terms: '2026-11-20',
-  privacy: '2026-12-22',
+  privacy: '2026-12-23',
   university_staff_notice: '2026-12-22',
 } as const;
 

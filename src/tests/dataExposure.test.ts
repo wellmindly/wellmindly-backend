@@ -147,7 +147,7 @@ describe('redactEmail', () => {
   });
 });
 
-describe('study details (year of study, faculty) are never returned per student by default', () => {
+describe('study details (year of study; faculty no longer collected) are never returned per student by default', () => {
   it('the Prisma client omits both fields from every user query unless a query opts in', async () => {
     const { prismaClientOptions } = await vi.importActual<typeof import('../lib/prisma')>('../lib/prisma');
     expect(prismaClientOptions.omit.user).toMatchObject({ yearOfStudy: true, faculty: true });
@@ -170,9 +170,14 @@ describe('study details (year of study, faculty) are never returned per student 
     // A new file that selects these fields must be reviewed against the k=10 rule (routes/university.ts)
     // and added here on purpose.
     const allowed = new Set(['lib/studyDetails.ts', 'lib/prisma.ts', 'routes/auth.ts', 'routes/students.ts', 'routes/university.ts']);
-    const naming = files
-      .filter((f) => /\b(yearOfStudy|faculty)\b/.test(fs.readFileSync(f, 'utf8')))
-      .map((f) => path.relative(root, f).split(path.sep).join('/'));
+    const rel = (f: string) => path.relative(root, f).split(path.sep).join('/');
+    const naming = files.filter((f) => /\b(yearOfStudy|faculty)\b/.test(fs.readFileSync(f, 'utf8'))).map(rel);
     expect(naming.filter((f) => !allowed.has(f))).toEqual([]);
+
+    // faculty is no longer collected (privacy policy 2026-12-23). In code (comments aside) only the
+    // default omit in lib/prisma.ts may name it: nothing writes, selects or returns it.
+    const code = (f: string) => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const facultyInCode = files.filter((f) => /\bfaculty\b/i.test(code(f))).map(rel);
+    expect(facultyInCode).toEqual(['lib/prisma.ts']);
   });
 });

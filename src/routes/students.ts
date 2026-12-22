@@ -39,10 +39,10 @@ router.get(
 );
 
 /**
- * PATCH /api/students/me/study-details  { yearOfStudy?, faculty? }
+ * PATCH /api/students/me/study-details  { yearOfStudy }
  *
- * The student's optional year of study and faculty. Each field is optional; null clears it.
- * Answers { yearOfStudy, faculty }. Universities only ever see these as groups of 10 or more
+ * The student's optional year of study; null clears it. Any other key gets a 400.
+ * Answers { yearOfStudy }. Universities only ever see these as groups of 10 or more
  * students (routes/university.ts); no admin or university response shows them per student.
  */
 router.patch(
@@ -61,9 +61,8 @@ router.patch(
       return;
     }
     try {
-      const data: { yearOfStudy?: string | null; faculty?: string | null } = {};
+      const data: { yearOfStudy?: string | null } = {};
       if (parsed.data.yearOfStudy !== undefined) data.yearOfStudy = parsed.data.yearOfStudy;
-      if (parsed.data.faculty !== undefined) data.faculty = parsed.data.faculty;
       const updated = await prisma.user.update({ where: { id: userId }, data, select: STUDY_DETAILS_SELECT });
       res.json(updated);
     } catch (err: any) {
