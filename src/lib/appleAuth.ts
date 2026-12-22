@@ -81,11 +81,12 @@ export async function verifyAppleIdentityToken(
   if (!payload.sub) throw new Error('Apple token has no subject');
 
   // The nonce is mandatory: it binds the token to this sign-in attempt, so a
-  // captured token cannot simply be replayed. Apple embeds the nonce as given
-  // by the client, or its SHA-256 hex digest.
+  // captured token cannot simply be replayed. The app gives Apple the SHA-256
+  // hex digest and sends us the raw value. Accepting a raw match would let anyone
+  // holding a token read its nonce claim and send it straight back.
   if (!expectedNonce) throw new Error('Apple sign-in nonce is required');
   const hashed = crypto.createHash('sha256').update(expectedNonce).digest('hex');
-  if (payload.nonce !== expectedNonce && payload.nonce !== hashed) {
+  if (payload.nonce !== hashed) {
     throw new Error('Apple token nonce mismatch');
   }
 

@@ -37,7 +37,7 @@ let jwk: any;
 
 function sign(claims: Record<string, any>, opts: { key?: crypto.KeyObject; kid?: string } = {}) {
   return jwt.sign(
-    { iss: 'https://appleid.apple.com', aud: BUNDLE, sub: 'apple-sub-1', email: 'stu@uni.edu', email_verified: 'true', nonce: 'n1', ...claims },
+    { iss: 'https://appleid.apple.com', aud: BUNDLE, sub: 'apple-sub-1', email: 'stu@uni.edu', email_verified: 'true', nonce: crypto.createHash('sha256').update('n1').digest('hex'), ...claims },
     opts.key ?? privateKey,
     { algorithm: 'RS256', keyid: opts.kid ?? 'kid1', expiresIn: '5m', noTimestamp: false }
   );
@@ -137,6 +137,12 @@ describe('POST /api/auth/apple/callback', () => {
   it('rejects a nonce mismatch', async () => {
     const res = await post({ idToken: sign({ nonce: 'abc' }), nonce: 'different' });
     expect(res.status).toBe(401);
+  });
+
+  it('rejects a replayed token whose nonce claim is sent back verbatim', async () => {
+    const res = await post({ idToken: sign({ nonce: 'raw-nonce' }), nonce: 'raw-nonce' });
+    expect(res.status).toBe(401);
+    expect(m.findUnique).not.toHaveBeenCalled();
   });
 
   it('accepts a hashed nonce', async () => {
