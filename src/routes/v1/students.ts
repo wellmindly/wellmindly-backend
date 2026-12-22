@@ -13,6 +13,7 @@ import { expertiseFields } from '../../lib/expertiseAreas';
 import { formatEmailTime, recipientTimeZones } from '../../lib/emailTime';
 import { normalizeAvatarUrl } from './counselors';
 import { pushSessionToStudent, sessionDedupeKey } from '../../services/sessionPushes';
+import type { CancelledBy } from '../../lib/sessionCancel';
 
 const router = Router();
 
@@ -304,6 +305,7 @@ router.post('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respo
     data: {
       status: 'CANCELLED_BY_STUDENT',
       cancellationReason: reason || 'Cancelled by student',
+      cancelledBy: 'STUDENT' satisfies CancelledBy,
     },
   });
 

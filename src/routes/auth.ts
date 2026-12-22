@@ -836,7 +836,7 @@ export async function anonymiseCounselor(user: { id: string; email: string }, pr
     // re-checks the status after the row lock), so each student is told once.
     prisma.$queryRaw<{ id: string; studentId: string; startTime: Date }[]>`
       UPDATE "CounselorSession"
-      SET "status" = 'CANCELLED_BY_COUNSELOR', "cancellationReason" = 'Counselor account deleted', "updatedAt" = ${now}
+      SET "status" = 'CANCELLED_BY_COUNSELOR', "cancellationReason" = 'Counselor account deleted', "cancelledBy" = 'SYSTEM', "updatedAt" = ${now}
       WHERE "counselorId" = ${profileId} AND "status" IN ('PENDING', 'CONFIRMED') AND "startTime" > ${now}
       RETURNING "id", "studentId", "startTime"`,
     prisma.counselorAvailability.deleteMany({ where: { counselorId: profileId } }),

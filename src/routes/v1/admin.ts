@@ -23,6 +23,7 @@ import {
   sendDocsRequestEmail,
 } from '../../services/counselorPipeline';
 import { expertiseFields } from '../../lib/expertiseAreas';
+import type { CancelledBy } from '../../lib/sessionCancel';
 
 const router = Router();
 
@@ -453,6 +454,8 @@ router.put('/sessions/:id/cancel', async (req: AuthenticatedRequest, res: Respon
     data: {
       status: 'CANCELLED_BY_COUNSELOR',
       cancellationReason: reason || 'Cancelled by Administrator from Master Calendar',
+      // The status cannot tell an admin's cancel from a counselor's; this can (B-103).
+      cancelledBy: 'ADMIN' satisfies CancelledBy,
     },
     include: {
       counselor: { include: { user: { select: { firstName: true, lastName: true, email: true } } } },
