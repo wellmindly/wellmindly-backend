@@ -463,6 +463,9 @@ model CounselorSession {
   status             SessionStatus    @default(CONFIRMED)
   meetingLink        String
   cancellationReason String?
+  /// Who cancelled: STUDENT, COUNSELOR, ADMIN or SYSTEM (src/lib/sessionCancel.ts; the database
+  /// checks it). NULL if not cancelled, or cancelled before 2026-12-23.
+  cancelledBy        String?
   version            Int              @default(1)
   deletedAt          DateTime?
   /// When each reminder was claimed (utils/reminderService.ts): set once, atomically, so

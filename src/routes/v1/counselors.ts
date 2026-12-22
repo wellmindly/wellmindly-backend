@@ -31,6 +31,7 @@ import rateLimit from 'express-rate-limit';
 import { flagSessionRisk } from '../../services/counselorRiskFlag';
 import { parseImageUpload, SAFE_IMAGE_MIME_TYPES } from '../../utils/imageUpload';
 import { emailEqualsExact } from '../../lib/emailMatch';
+import type { CancelledBy } from '../../lib/sessionCancel';
 
 export function normalizeAvatarUrl(url?: string | null): string | null {
   if (!url) return null;
@@ -1084,6 +1085,7 @@ const COUNSELOR_SESSION_SELECT = {
   status: true,
   meetingLink: true,
   cancellationReason: true,
+  cancelledBy: true,
   version: true,
   createdAt: true,
   updatedAt: true,
@@ -1339,7 +1341,7 @@ router.patch('/me/sessions/:id/status', async (req: AuthenticatedRequest, res: R
     data: {
       status: status as any,
       ...(status === 'CANCELLED_BY_COUNSELOR'
-        ? { cancellationReason: (reason as string | undefined)?.trim() || 'Cancelled by counselor' }
+        ? { cancellationReason: (reason as string | undefined)?.trim() || 'Cancelled by counselor', cancelledBy: 'COUNSELOR' satisfies CancelledBy }
         : {}),
       version: { increment: 1 },
     },
