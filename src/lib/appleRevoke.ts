@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
+import { appleTokenKey } from './appleTokenCrypto';
 
 const APPLE_AUDIENCE = 'https://appleid.apple.com';
 const TOKEN_URL = 'https://appleid.apple.com/auth/token';
@@ -22,6 +23,32 @@ export function getAppleRevokeConfig(): AppleRevokeConfig | null {
     privateKey: env.APPLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
     clientId: env.APPLE_BUNDLE_ID,
   };
+}
+
+/**
+ * Names (never values) of what is missing for Apple token revocation: the three Sign in with Apple
+ * key variables, and APPLE_TOKEN_KEY (unset or not 32 bytes), without which no token is stored.
+ * Empty when revocation is fully configured.
+ */
+export function missingAppleRevokeSettings(): string[] {
+  const missing: string[] = [];
+  if (!env.APPLE_TEAM_ID) missing.push('APPLE_TEAM_ID');
+  if (!env.APPLE_KEY_ID) missing.push('APPLE_KEY_ID');
+  if (!env.APPLE_PRIVATE_KEY) missing.push('APPLE_PRIVATE_KEY');
+  if (!appleTokenKey()) missing.push('APPLE_TOKEN_KEY');
+  return missing;
+}
+
+const notConfiguredLogged = new Set<string>();
+/**
+ * One clear line per process and situation when revocation is not configured, e.g.
+ * "[appleRevoke] Apple token revocation is not configured (missing APPLE_TEAM_ID, APPLE_TOKEN_KEY):
+ * no refresh token stored at Apple sign-in". Variable names only.
+ */
+export function logAppleRevokeNotConfigured(situation: string, missing = missingAppleRevokeSettings()): void {
+  if (notConfiguredLogged.has(situation)) return;
+  notConfiguredLogged.add(situation);
+  console.warn(`[appleRevoke] Apple token revocation is not configured (missing ${missing.join(', ')}): ${situation}`);
 }
 
 /** Client secret for Apple's token endpoints: an ES256 JWT signed with the Sign in with Apple key. */

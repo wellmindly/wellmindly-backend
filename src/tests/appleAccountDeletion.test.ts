@@ -12,6 +12,8 @@ const m = vi.hoisted(() => ({
   auditUpdate: vi.fn(),
   revoke: vi.fn(),
   exchange: vi.fn(),
+  missing: vi.fn((): string[] => []),
+  logNotConfigured: vi.fn(),
 }));
 
 vi.mock('../lib/prisma', () => ({
@@ -32,6 +34,8 @@ vi.mock('../lib/prisma', () => ({
 vi.mock('../lib/appleRevoke', () => ({
   revokeAppleToken: (t: string) => m.revoke(t),
   exchangeAppleAuthCode: (c: string, s?: string) => m.exchange(c, s),
+  missingAppleRevokeSettings: () => m.missing(),
+  logAppleRevokeNotConfigured: (situation: string, missing?: string[]) => m.logNotConfigured(situation, missing),
 }));
 
 vi.mock('../utils/mailer', async (orig) => ({
@@ -42,6 +46,11 @@ vi.mock('../utils/mailer', async (orig) => ({
 import app from '../app';
 import { signToken } from '../lib/jwt';
 import { __setAppleJwksFetcher } from '../lib/appleAuth';
+import { env } from '../config/env';
+import { encryptAppleToken, decryptAppleToken } from '../lib/appleTokenCrypto';
+
+// A made-up key for these tests only.
+env.APPLE_TOKEN_KEY = crypto.randomBytes(32).toString('base64');
 
 const user = { id: 'u1', email: 'stu@uni.edu', firstName: 'Stu', lastName: 'D', role: 'STUDENT', universityId: null };
 const auth = () => ({
@@ -54,6 +63,35 @@ describe('DELETE /api/auth/account: Apple token revocation', () => {
     m.findFirst.mockResolvedValue(user);
     m.userDelete.mockResolvedValue(user);
     m.revoke.mockResolvedValue(true);
+    m.missing.mockReturnValue([]);
+  });
+
+  it('decrypts an encrypted stored token and revokes the plain token', async () => {
+    m.findUnique.mockResolvedValue({ appleId: 'sub-1', appleRefreshToken: encryptAppleToken('rt-secret', 'u1') });
+    const res = await request(app).delete('/api/auth/account').set(auth());
+    expect(res.status).toBe(200);
+    expect(m.revoke).toHaveBeenCalledWith('rt-secret');
+  });
+
+  it('does not call Apple, says so once, and still deletes when revocation is not configured', async () => {
+    m.missing.mockReturnValue(['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY']);
+    m.findUnique.mockResolvedValue({ appleId: 'sub-1', appleRefreshToken: encryptAppleToken('rt-secret', 'u1') });
+    const res = await request(app).delete('/api/auth/account').set(auth());
+    expect(res.status).toBe(200);
+    expect(m.revoke).not.toHaveBeenCalled();
+    expect(m.logNotConfigured).toHaveBeenCalledWith('a stored Apple token was not revoked at account deletion', ['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY']);
+    expect(m.userDelete).toHaveBeenCalled();
+  });
+
+  it('a token that does not decrypt (another user\'s row, or another key) is not sent to Apple; deletion goes ahead', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    m.findUnique.mockResolvedValue({ appleId: 'sub-1', appleRefreshToken: encryptAppleToken('rt-other', 'someone-else') });
+    const res = await request(app).delete('/api/auth/account').set(auth());
+    expect(res.status).toBe(200);
+    expect(m.revoke).not.toHaveBeenCalled();
+    expect(m.userDelete).toHaveBeenCalled();
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain('rt-other');
+    warn.mockRestore();
   });
 
   it('revokes the stored Apple refresh token before deleting the user', async () => {
@@ -114,6 +152,7 @@ describe('POST /api/auth/apple/callback: storing the refresh token', () => {
     vi.clearAllMocks();
     __setAppleJwksFetcher(async () => [jwk]);
     m.findUnique.mockResolvedValue({ ...user, appleId: 'sub-1' });
+    m.missing.mockReturnValue([]);
   });
 
   const idToken = () =>
@@ -123,12 +162,26 @@ describe('POST /api/auth/apple/callback: storing the refresh token', () => {
       { algorithm: 'RS256', keyid: 'kid1', expiresIn: '5m' }
     );
 
-  it('exchanges the authorization code and stores the refresh token', async () => {
+  it('exchanges the authorization code and stores the refresh token encrypted, never as plain text', async () => {
     m.exchange.mockResolvedValue('rt-9');
     const res = await request(app).post('/api/auth/apple/callback').send({ idToken: idToken(), nonce: 'n1', authorizationCode: 'code-1' });
     expect(res.status).toBe(200);
     expect(m.exchange).toHaveBeenCalledWith('code-1', 'sub-1');
-    expect(m.update).toHaveBeenCalledWith({ where: { id: 'u1' }, data: { appleRefreshToken: 'rt-9' } });
+    expect(m.update).toHaveBeenCalledTimes(1);
+    const stored = m.update.mock.calls[0][0].data.appleRefreshToken as string;
+    expect(m.update.mock.calls[0][0].where).toEqual({ id: 'u1' });
+    expect(stored.startsWith('v1:')).toBe(true);
+    expect(stored).not.toContain('rt-9');
+    expect(decryptAppleToken(stored, 'u1')).toBe('rt-9');
+  });
+
+  it('without the full configuration (e.g. no APPLE_TOKEN_KEY) Apple is not called and nothing is stored', async () => {
+    m.missing.mockReturnValue(['APPLE_TOKEN_KEY']);
+    const res = await request(app).post('/api/auth/apple/callback').send({ idToken: idToken(), nonce: 'n1', authorizationCode: 'code-1' });
+    expect(res.status).toBe(200);
+    expect(m.exchange).not.toHaveBeenCalled();
+    expect(m.update).not.toHaveBeenCalled();
+    expect(m.logNotConfigured).toHaveBeenCalledWith('no refresh token stored at Apple sign-in', ['APPLE_TOKEN_KEY']);
   });
 
   it('skips the exchange when the app sends no authorization code', async () => {
