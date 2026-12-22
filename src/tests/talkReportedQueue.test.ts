@@ -58,23 +58,39 @@ async function counter() {
 }
 // The counter on the console must count exactly what the queue lists. Other test
 // files write Talk rows in parallel, so comparing two live numbers would be racy:
-// compare the filters both routes hand to Prisma instead.
-async function expectCounterMatchesQueue() {
+// compare the filters both routes hand to Prisma instead. Each filter also carries the
+// ids of unreviewed rejected posts, read live when the route runs; a post another file
+// rejects between the two calls changes that list (seen: [] in the counter, one id in
+// the queue). So the id lists are replaced by a placeholder before comparing: the
+// clauses must match, and both lists come from the same moderationQueueWhere().
+const LIVE_IDS = '<unreviewed rejected ids>';
+function withoutLiveIds(where: unknown): unknown {
+  if (Array.isArray(where)) return where.map(withoutLiveIds);
+  if (!where || typeof where !== 'object') return where;
+  const o = where as Record<string, unknown>;
+  const id = o.id as { in?: unknown } | undefined;
+  if (Object.keys(o).length === 1 && id && typeof id === 'object' && Object.keys(id).length === 1 && Array.isArray(id.in)) {
+    return { id: { in: LIVE_IDS } };
+  }
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, withoutLiveIds(v)]));
+}
+async function expectCounterMatchesQueue(between?: () => Promise<unknown>) {
   const noteCount = vi.spyOn(prisma.talkNote, 'count');
   const replyCount = vi.spyOn(prisma.talkReply, 'count');
   const noteFind = vi.spyOn(prisma.talkNote, 'findMany');
   const replyFind = vi.spyOn(prisma.talkReply, 'findMany');
   try {
     await counter();
+    if (between) await between();
     await queue();
     const counted = (spy: { mock: { calls: unknown[][] } }) =>
-      spy.mock.calls.map((c) => (c[0] as { where?: unknown } | undefined)?.where).filter(Boolean);
+      spy.mock.calls.map((c) => (c[0] as { where?: unknown } | undefined)?.where).filter(Boolean).map(withoutLiveIds);
     // The list reads its candidates with the queue filter (an OR), then the chosen rows by id.
     const listed = (spy: { mock: { calls: unknown[][] } }) =>
       spy.mock.calls
         .map((c) => c[0] as { where?: { OR?: unknown } } | undefined)
         .filter((a) => a?.where?.OR)
-        .map((a) => a!.where);
+        .map((a) => withoutLiveIds(a!.where));
     expect(listed(noteFind)).toHaveLength(1);
     expect(listed(replyFind)).toHaveLength(1);
     expect(counted(noteCount)).toContainEqual(listed(noteFind)[0]);
@@ -191,6 +207,20 @@ describe('a user-reported reply', () => {
     expect(await prisma.talkReply.findUnique({ where: { id } })).toBeNull();
     expect((await queue()).replies).not.toContain(id);
     expect(await logFor(id)).toEqual([{ action: 'DELETE', itemType: 'REPLY', actorId: adminId }]);
+  });
+});
+
+describe('the counter-vs-queue check itself', () => {
+  it('holds when another post is rejected between the counter and the queue call (the B-98 flake)', async () => {
+    const note = await prisma.talkNote.create({
+      data: { roomId, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content: 'race check' },
+    });
+    // An automatic rejection no admin has reviewed yet: it joins the queue's live id list.
+    await expectCounterMatchesQueue(() =>
+      prisma.talkReply.create({
+        data: { noteId: note.id, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content: 'rejected meanwhile', status: 'REJECTED' },
+      })
+    );
   });
 });
 
