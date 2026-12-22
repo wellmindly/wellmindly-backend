@@ -73,6 +73,7 @@ model User {
   notifications     Notification[]
   deviceTokens      DeviceToken[]
   notificationPreference NotificationPreference?
+  consentRecords    ConsentRecord[]
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -374,6 +375,23 @@ model TalkBlock {
   createdAt DateTime @default(now())
 
   @@unique([blockerId, blockedId])
+}
+
+/// Which version of a policy or notice a user accepted, and when. One row per (user, document,
+/// version); a later version adds a row, so the history stays. Versions come from
+/// src/lib/policyVersions.ts. Cascades on user deletion.
+model ConsentRecord {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'terms' | 'privacy' | 'university_staff_notice'
+  document   String
+  version    String
+  /// How it was accepted: 'signup' | 'google' | 'apple' | 'portal'
+  source     String
+  acceptedAt DateTime @default(now())
+
+  @@unique([userId, document, version])
 }
 
 model CounselorProfile {

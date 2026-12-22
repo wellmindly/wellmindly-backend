@@ -2,9 +2,40 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { fileHotlines } from '../lib/hotlines';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
+import { listConsents } from '../lib/consent';
+import { POLICY_VERSIONS } from '../lib/policyVersions';
 import { parseStoredClassification } from '../utils/ai';
 import { resolveTimeZone, localDateKey, localDayBounds } from '../lib/localDay';
 const router = Router();
+
+/**
+ * GET /api/students/me/consents
+ *
+ * Which versions of the Terms of Service and Privacy Policy the student accepted, how
+ * (signup / google / apple) and when, newest first, plus the current versions.
+ */
+router.get(
+  '/me/consents',
+  authenticateJWT,
+  authorizeRoles('STUDENT'),
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        res.status(401).json({ error: 'User ID missing from token' });
+        return;
+      }
+      const consents = await listConsents(userId);
+      res.json({
+        current: { terms: POLICY_VERSIONS.terms, privacy: POLICY_VERSIONS.privacy },
+        consents: consents.filter((c) => c.document === 'terms' || c.document === 'privacy'),
+      });
+    } catch (err: any) {
+      console.error('Error fetching consents:', err?.code || err?.name || 'error');
+      res.status(500).json({ error: 'Could not load your consent history.' });
+    }
+  }
+);
 
 /**
  * GET /api/students/me/daily-checkin
