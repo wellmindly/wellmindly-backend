@@ -895,15 +895,22 @@ export async function notifyStudentsOfCancelledSessions(sessions: { id: string; 
   );
 }
 
-/** Revokes the stored Apple token (guideline 5.1.1(v)). A failed revocation never blocks deletion. */
+/**
+ * Revokes the stored Apple token (guideline 5.1.1(v)). Never throws: a failed lookup or
+ * revocation never blocks deletion, and an account with no stored token is skipped.
+ */
 async function revokeStoredAppleToken(userId: string): Promise<void> {
-  const appleUser = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { appleId: true, appleRefreshToken: true },
-  });
-  if (appleUser?.appleId && appleUser.appleRefreshToken) {
-    const revoked = await revokeAppleToken(appleUser.appleRefreshToken);
-    if (!revoked) console.warn(`Apple token revocation did not succeed for user ${userId}`);
+  try {
+    const appleUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { appleId: true, appleRefreshToken: true },
+    });
+    if (appleUser?.appleId && appleUser.appleRefreshToken) {
+      const revoked = await revokeAppleToken(appleUser.appleRefreshToken);
+      if (!revoked) console.warn(`Apple token revocation did not succeed for user ${userId}`);
+    }
+  } catch (err: any) {
+    console.warn(`Apple token lookup failed for user ${userId}:`, err?.code || err?.message || err);
   }
 }
 

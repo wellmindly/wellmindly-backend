@@ -87,6 +87,17 @@ describe('DELETE /api/auth/account: Apple token revocation', () => {
     expect(res.status).toBe(200);
     expect(m.userDelete).toHaveBeenCalledWith({ where: { id: 'u1' } });
   });
+
+  it('still deletes the account when the stored-token lookup itself fails', async () => {
+    m.findUnique.mockImplementation(async (a: any) => {
+      if (a?.select?.appleRefreshToken) throw new Error('column "appleRefreshToken" does not exist');
+      return { appleId: null, appleRefreshToken: null };
+    });
+    const res = await request(app).delete('/api/auth/account').set(auth());
+    expect(res.status).toBe(200);
+    expect(m.revoke).not.toHaveBeenCalled();
+    expect(m.userDelete).toHaveBeenCalledWith({ where: { id: 'u1' } });
+  });
 });
 
 describe('POST /api/auth/apple/callback: storing the refresh token', () => {
