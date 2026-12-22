@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * Optional study details a student may share. The database checks the same values
- * (migration 20261222400000_study_details). PREFER_NOT and "not given" (null) are reported to
+ * (migration 20261222500000_study_details). PREFER_NOT and "not given" (null) are reported to
  * universities as one "Not given" group, suppressed like any other (routes/university.ts).
  */
 export const YEAR_OF_STUDY = ['FIRST', 'SECOND', 'THIRD', 'FOURTH_PLUS', 'POSTGRADUATE', 'PREFER_NOT'] as const;
