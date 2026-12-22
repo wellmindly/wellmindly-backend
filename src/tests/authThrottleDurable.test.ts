@@ -1,5 +1,9 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import bcrypt from 'bcrypt';
 import prisma from '../lib/prisma';
+import app from '../app';
+import { Prisma } from '../generated/prisma/client';
 import {
   LoginLockout,
   LOGIN_MAX_FAILURES,
@@ -28,6 +32,29 @@ const lockout = (name: string) => {
   return new LoginLockout(new DbThrottleStore(), scope(name));
 };
 const MIN = 60 * 1000;
+
+/**
+ * Runs the calls with at most `limit` in flight. Every DbThrottleStore change is a transaction
+ * that waits on the same advisory lock, and each holds a pool connection (10 by default) while it
+ * waits. With 100 started at once, the last ones waited for a connection longer than Prisma's
+ * transaction maxWait (2 s) when the full suite loaded the machine, and failed with "Unable to start
+ * a transaction in the given time" (2 of 10 full runs). Keeping the in-flight count at the pool
+ * size still races the two instances against each other on every call.
+ */
+async function inParallel<T>(count: number, limit: number, call: (i: number) => Promise<T>): Promise<T[]> {
+  const out: T[] = new Array(count);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, count) }, async () => {
+      while (next < count) {
+        const i = next++;
+        out[i] = await call(i);
+      }
+    })
+  );
+  return out;
+}
+const POOL_SIZE = 10;
 
 // Dozens of sequential DB round trips per test: the 5 s default timed out when the
 // full suite loaded the shared database and CPU (seen once in eight full runs).
@@ -198,7 +225,7 @@ describe('durable one-time codes (database)', () => {
     const email = `otp-burst-${sfx}@example.test`;
     const a = otp('otpburst');
     const b = otp('otpburst');
-    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).reserveSend(email, '203.0.113.20')));
+    const results = await inParallel(20, POOL_SIZE, (i) => (i % 2 ? a : b).reserveSend(email, '203.0.113.20'));
     expect(results.filter((r) => r === 'OK')).toHaveLength(OTP_SENDS_PER_WINDOW);
   });
 
@@ -206,7 +233,7 @@ describe('durable one-time codes (database)', () => {
     const email = `otp-bomb-${sfx}@example.test`;
     const a = otp('otpbomb');
     const b = otp('otpbomb');
-    const results = await Promise.all(Array.from({ length: 100 }, (_, i) => (i % 2 ? a : b).reserveSend(email, `10.9.0.${i}`)));
+    const results = await inParallel(100, POOL_SIZE, (i) => (i % 2 ? a : b).reserveSend(email, `10.9.0.${i}`));
     expect(results.filter((r) => r === 'OK')).toHaveLength(OTP_ABSOLUTE_SENDS_PER_DAY);
     const perEmail = await prisma.authThrottle.findFirst({ where: { scope: `${scope('otpbomb')}:send` } });
     expect(perEmail?.events).toHaveLength(OTP_ABSOLUTE_SENDS_PER_DAY);
@@ -249,5 +276,53 @@ describe('fallback when the database cannot be used', () => {
     expect(warn).toHaveBeenCalledTimes(1); // rate limited
     expect(String(warn.mock.calls[0][0])).not.toContain('secret');
     warn.mockRestore();
+  });
+});
+
+describe('fallback when a database transaction cannot start in time (P2028)', () => {
+  // The error the parallel-send test used to hit under load. In the app the store is wrapped in
+  // ResilientThrottleStore, so this must fall back to memory, never fail the sign-in.
+  const timeout = () =>
+    new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', {
+      code: 'P2028',
+      clientVersion: 'test',
+    });
+
+  it('the resilient store keeps counting in memory', async () => {
+    const slow = new DbThrottleStore();
+    vi.spyOn(slow, 'updateMany').mockRejectedValue(timeout());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const l = new LoginLockout(new ResilientThrottleStore(slow, new MemoryThrottleStore()), 'p2028');
+      const t0 = Date.now();
+      for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await l.recordFailure('p2028@example.test', t0);
+      expect(await l.retryAfterSeconds('p2028@example.test', t0 + 1)).toBeGreaterThan(0);
+      const sends = new OtpStore(new ResilientThrottleStore(slow, new MemoryThrottleStore()), 'p2028otp');
+      expect(await sends.reserveSend('p2028@example.test', '203.0.113.9')).toBe('OK');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('POST /api/auth/login still answers 401 for a wrong password and 200 for the right one', async () => {
+    const email = `p2028-${sfx}@example.test`;
+    const user = await prisma.user.create({
+      data: { email, firstName: 'QA', lastName: 'P2028', role: 'ADMIN', passwordHash: await bcrypt.hash('Correct-horse-9', 4) },
+    });
+    const spy = vi.spyOn(DbThrottleStore.prototype, 'updateMany').mockRejectedValue(timeout());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const wrong = await request(app).post('/api/auth/login').send({ email, password: 'Wrong-horse-9' });
+      expect(wrong.status).toBe(401);
+      const right = await request(app).post('/api/auth/login').send({ email, password: 'Correct-horse-9' });
+      expect(right.status).toBe(200);
+      expect(right.body.token).toBeTruthy();
+      expect(spy).toHaveBeenCalled(); // the database store was tried, failed, and memory took over
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+      await prisma.auditLog.deleteMany({ where: { actorId: user.id } });
+      await prisma.user.delete({ where: { id: user.id } });
+    }
   });
 });
