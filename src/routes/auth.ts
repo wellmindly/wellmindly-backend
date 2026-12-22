@@ -15,6 +15,7 @@ import { adoptAccountTimeZone, adoptableTimeZone } from '../services/accountTime
 import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
+import { exchangeAppleAuthCode, revokeAppleToken } from '../lib/appleRevoke';
 import { OtpStore, generateOtpCode } from '../lib/otpStore';
 import { clearInsightCacheForUser } from '../services/resultInsight';
 
@@ -164,8 +165,9 @@ const cleanName = (v: unknown): string => (typeof v === 'string' ? v.trim().slic
  */
 router.post('/apple/callback', async (req: Request, res: Response) => {
   try {
-    const { idToken, firstName: bodyFirst, lastName: bodyLast, nonce } = req.body as {
+    const { idToken, firstName: bodyFirst, lastName: bodyLast, nonce, authorizationCode } = req.body as {
       idToken?: string;
+      authorizationCode?: string;
       firstName?: string;
       lastName?: string;
       nonce?: string;
@@ -242,6 +244,19 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
         if (e?.code !== 'P2002') throw e;
         user = await byApple();
         if (!user) throw e;
+      }
+    }
+
+    // Keep a refresh token so Apple can be told to revoke it if the account is deleted.
+    // Best-effort: a failure here never blocks sign-in.
+    if (authorizationCode && typeof authorizationCode === 'string') {
+      const refreshToken = await exchangeAppleAuthCode(authorizationCode, identity.sub);
+      if (refreshToken) {
+        try {
+          await prisma.user.update({ where: { id: user.id }, data: { appleRefreshToken: refreshToken } });
+        } catch (e: any) {
+          console.warn('Could not store Apple refresh token:', e?.message || e);
+        }
       }
     }
 
@@ -788,6 +803,8 @@ const deleteOtpStore = new OtpStore(undefined, 'otp_delete');
  */
 export async function anonymiseCounselor(user: { id: string; email: string }, profileId: string) {
   const now = new Date();
+  // Covers self-deletion and admin removal; the transaction below clears the token.
+  await revokeStoredAppleToken(user.id);
   const [cancelled] = await prisma.$transaction([
     // Upcoming bookings cannot be honoured any more. RETURNING names exactly the rows this run
     // cancelled: a re-run, or a second deletion racing this one, gets no rows back (Postgres
@@ -827,6 +844,7 @@ export async function anonymiseCounselor(user: { id: string; email: string }, pr
         passwordHash: null,
         googleId: null,
         appleId: null,
+        appleRefreshToken: null,
         talkNickname: null,
         talkAvatar: null,
         talkBio: null,
@@ -877,6 +895,25 @@ export async function notifyStudentsOfCancelledSessions(sessions: { id: string; 
   );
 }
 
+/**
+ * Revokes the stored Apple token (guideline 5.1.1(v)). Never throws: a failed lookup or
+ * revocation never blocks deletion, and an account with no stored token is skipped.
+ */
+async function revokeStoredAppleToken(userId: string): Promise<void> {
+  try {
+    const appleUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { appleId: true, appleRefreshToken: true },
+    });
+    if (appleUser?.appleId && appleUser.appleRefreshToken) {
+      const revoked = await revokeAppleToken(appleUser.appleRefreshToken);
+      if (!revoked) console.warn(`Apple token revocation did not succeed for user ${userId}`);
+    }
+  } catch (err: any) {
+    console.warn(`Apple token lookup failed for user ${userId}:`, err?.code || err?.message || err);
+  }
+}
+
 async function deleteUserAndAssociatedData(userId: string) {
   // 1. Delete student counselor sessions
   await prisma.counselorSession.deleteMany({
@@ -891,6 +928,9 @@ async function deleteUserAndAssociatedData(userId: string) {
   if (existing?.counselorProfile) {
     return await anonymiseCounselor(existing, existing.counselorProfile.id);
   }
+
+  // Revoke while the stored token still exists (counselors do this in anonymiseCounselor).
+  await revokeStoredAppleToken(userId);
 
   // 3. Unassign audit logs to preserve audit chain without orphan FK
   await prisma.auditLog.updateMany({
