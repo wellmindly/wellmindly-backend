@@ -44,14 +44,16 @@ beforeEach(() => {
 });
 
 describe('sign-in lockout while the database fails on alternate calls (B-102)', () => {
-  it('10 wrong passwords lock the address when the database fails every first call (the 10th reaches it)', async () => {
+  it('failures split between the table and memory lock the address; a first failure the table never saw is dropped', async () => {
     const db = new MemoryThrottleStore(); // stands in for the shared table
     const l = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, odd), new MemoryThrottleStore()), 'b102');
     const t0 = Date.now();
     const locks: number[] = [];
-    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) locks.push(await l.recordFailure(EMAIL, t0 + i));
-    expect(locks.slice(0, -1).every((x) => x === 0)).toBe(true);
-    expect(locks[LOGIN_MAX_FAILURES - 1]).toBeGreaterThan(0);
+    for (let i = 0; i < LOGIN_MAX_FAILURES + 2; i++) locks.push(await l.recordFailure(EMAIL, t0 + i));
+    // The 1st failure (an outage call) meets an empty table row, so it is dropped (under-count,
+    // never over-count); every later outage failure continues the table's streak and is added.
+    expect(locks.slice(0, LOGIN_MAX_FAILURES).every((x) => x === 0)).toBe(true);
+    expect(locks[LOGIN_MAX_FAILURES + 1]).toBeGreaterThan(0);
   });
 
   it('when the 10th failure falls in the outage, the next check that reaches the database locks', async () => {
@@ -65,7 +67,9 @@ describe('sign-in lockout while the database fails on alternate calls (B-102)', 
     expect(await other.retryAfterSeconds(EMAIL, t0 + 21)).toBeGreaterThan(0);
   });
 
-  it('a lock started during a long outage is added to the database once it answers again', async () => {
+  it('a lock started during an outage over an empty table row is not written back (under-count by design)', async () => {
+    // Without a schema change an empty row cannot tell "never written" from "cleared by a sign-in
+    // on another instance" (probe (c)), so the lock is dropped rather than risk an over-lock.
     const db = new MemoryThrottleStore();
     let down = true;
     const l = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
@@ -73,6 +77,21 @@ describe('sign-in lockout while the database fails on alternate calls (B-102)', 
     let lock = 0;
     for (let i = 0; i < LOGIN_MAX_FAILURES; i++) lock = await l.recordFailure(EMAIL, t0 + i);
     expect(lock).toBeGreaterThan(0); // locked in memory during the outage
+    down = false;
+    expect(await l.retryAfterSeconds(EMAIL, t0 + 20)).toBe(0);
+  });
+
+  it('a lock started during an outage is written back when it continues the table\'s streak', async () => {
+    const db = new MemoryThrottleStore();
+    let down = false;
+    const l = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
+    const t0 = Date.now();
+    await l.recordFailure(EMAIL, t0); // 1 in the table
+    down = true;
+    let lock = 0;
+    for (let i = 1; i < LOGIN_MAX_FAILURES; i++) lock = await l.recordFailure(EMAIL, t0 + i); // 9 in memory
+    expect(lock).toBe(0); // memory alone holds 9
+    expect(await l.recordFailure(EMAIL, t0 + 10)).toBeGreaterThan(0); // 10 in memory: locked there
     down = false;
     expect(await l.retryAfterSeconds(EMAIL, t0 + 20)).toBeGreaterThan(0);
     const other = new LoginLockout(new ResilientThrottleStore(db, new MemoryThrottleStore()), 'b102');
@@ -93,6 +112,66 @@ describe('sign-in lockout while the database fails on alternate calls (B-102)', 
     down = false;
     expect(await a.retryAfterSeconds(EMAIL, t0 + 22)).toBe(0); // recovery adds 1 failure, no lock
     expect(await b.retryAfterSeconds(EMAIL, t0 + 23)).toBe(0); // and the table holds no lock
+  });
+
+  // Third review round: outage deltas recorded on A before a sign-in on B must not be added
+  // afterwards. main answers 0 in all three.
+  it('probe (a): 9 typos on A in an outage, a sign-in on B, A recovers: the next typo does not lock', async () => {
+    const db = new MemoryThrottleStore();
+    let down = true;
+    const a = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
+    const b = new LoginLockout(new ResilientThrottleStore(db, new MemoryThrottleStore()), 'b102');
+    const t0 = Date.now();
+    for (let i = 0; i < LOGIN_MAX_FAILURES - 1; i++) await a.recordFailure(EMAIL, t0 + i); // 9 in A's memory
+    await b.clear(EMAIL); // the owner signs in on B
+    down = false;
+    expect(await a.recordFailure(EMAIL, t0 + 20)).toBe(0);
+    expect(await a.retryAfterSeconds(EMAIL, t0 + 21)).toBe(0);
+    expect(await b.retryAfterSeconds(EMAIL, t0 + 22)).toBe(0);
+  });
+
+  it('probe (b): 9 typos on A in an outage, a sign-in on B, one typo on B, A recovers: no lock', async () => {
+    const db = new MemoryThrottleStore();
+    let down = true;
+    const a = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
+    const b = new LoginLockout(new ResilientThrottleStore(db, new MemoryThrottleStore()), 'b102');
+    const t0 = Date.now();
+    for (let i = 0; i < LOGIN_MAX_FAILURES - 1; i++) await a.recordFailure(EMAIL, t0 + i);
+    await b.clear(EMAIL);
+    expect(await b.recordFailure(EMAIL, t0 + 20)).toBe(0); // a fresh streak on B, after A's typos
+    down = false;
+    expect(await a.retryAfterSeconds(EMAIL, t0 + 21)).toBe(0); // A's 9 are dropped, not added to it
+    expect(await a.recordFailure(EMAIL, t0 + 22)).toBe(0);
+    expect(await b.retryAfterSeconds(EMAIL, t0 + 23)).toBe(0);
+  });
+
+  it('probe (c): A locks in an outage, the owner signs in on B, A recovers: the lock is not written back', async () => {
+    const db = new MemoryThrottleStore();
+    let down = true;
+    const a = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
+    const b = new LoginLockout(new ResilientThrottleStore(db, new MemoryThrottleStore()), 'b102');
+    const t0 = Date.now();
+    let lock = 0;
+    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) lock = await a.recordFailure(EMAIL, t0 + i);
+    expect(lock).toBeGreaterThan(0); // locked in A's memory
+    await b.clear(EMAIL);
+    down = false;
+    expect(await a.retryAfterSeconds(EMAIL, t0 + 20)).toBe(0);
+    expect(await b.retryAfterSeconds(EMAIL, t0 + 21)).toBe(0);
+  });
+
+  it('outage failures are added when they continue the table\'s streak', async () => {
+    const db = new MemoryThrottleStore();
+    let down = false;
+    const a = new LoginLockout(new ResilientThrottleStore(new FlakyStore(db, () => down), new MemoryThrottleStore()), 'b102');
+    const b = new LoginLockout(new ResilientThrottleStore(db, new MemoryThrottleStore()), 'b102');
+    const t0 = Date.now();
+    for (let i = 0; i < 5; i++) await a.recordFailure(EMAIL, t0 + i); // 5 in the table
+    down = true;
+    for (let i = 5; i < LOGIN_MAX_FAILURES - 1; i++) await a.recordFailure(EMAIL, t0 + i); // 4 in memory, same streak
+    down = false;
+    expect(await a.recordFailure(EMAIL, t0 + 20)).toBeGreaterThan(0); // 5 + 4 + 1 = 10
+    expect(await b.retryAfterSeconds(EMAIL, t0 + 21)).toBeGreaterThan(0);
   });
 
   it('never locks more than intended without an outage: a sign-in on another instance is not undone', async () => {
