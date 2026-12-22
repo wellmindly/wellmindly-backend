@@ -466,7 +466,7 @@ describe('university bands: suppression per quiz (review of #97)', () => {
       const heavy = b.classificationDistribution.find((x: any) => x.label === 'A heavy couple of weeks');
       if (heavy) expect(groups.find((g) => g[1] === 'wb' && g[2] === 14)![3], what).toBeGreaterThanOrEqual(heavy.count);
     }
-  });
+  }, 20_000); // 300 mocked requests: ~2 s alone, over 5 s when the full suite loads the machine
 });
 
 describe('university bands: only severity instruments (B-97)', () => {
