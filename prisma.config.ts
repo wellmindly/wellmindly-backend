@@ -3,6 +3,19 @@
 import "dotenv/config";
 import { defineConfig } from "prisma/config";
 
+// Destructive commands (migrate reset/dev, db push, db seed) are for local and CI databases only,
+// and never the production SSM tunnel, which answers on localhost. The guard is loaded only for
+// those commands: the deploy bundle has no src/, and its predeploy hook runs migrate status and
+// migrate deploy only.
+const cliArgs = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+if (
+  (cliArgs[0] === "migrate" && (cliArgs[1] === "reset" || cliArgs[1] === "dev")) ||
+  (cliArgs[0] === "db" && (cliArgs[1] === "push" || cliArgs[1] === "seed"))
+) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require("./src/lib/seedGuard").assertPrismaCommandAllowed(process.argv.slice(2), process.env["DATABASE_URL"]);
+}
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
