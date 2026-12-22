@@ -232,38 +232,62 @@ export class DbThrottleStore implements ThrottleStore {
 const WARN_EVERY_MS = 60_000;
 
 /**
- * Conservative merge of a row this process changed while the database was down (`memory`) into
- * the database's row (`db`), in place. Locks and failure streaks take the stricter side, counted
- * events are combined, so failures split between the two are never lost (B-102). The one-time
- * code always stays the database's: a code consumed on another instance must never come back.
+ * What this process changed in a row while the database was failing (B-102), added to the
+ * database's row once it answers again, in place:
+ *  - failures counted during the outage are added to the database's streak;
+ *  - counted events added during the outage are combined with the database's;
+ *  - a lock started during the outage is kept if it is later than the database's.
+ * The one-time code is never touched: a code set during the outage is dropped, and a code
+ * consumed on another instance never comes back. Only outage deltas are added, so state another
+ * instance cleared (a successful sign-in, a used code) cannot return.
+ * If the database's streak had already run out, the lockout logic restarts the streak at the next
+ * failure; that can under-count, never over-count.
  */
-export function mergeOutageState(db: ThrottleState, memory: ThrottleState): void {
-  db.lockedUntil = Math.max(db.lockedUntil, memory.lockedUntil);
-  db.lockLevel = Math.max(db.lockLevel, memory.lockLevel);
-  db.lastLockedAt = Math.max(db.lastLockedAt, memory.lastLockedAt);
-  if (memory.failures > db.failures || (memory.failures === db.failures && memory.failuresSince > db.failuresSince)) {
-    db.failures = memory.failures;
-    db.failuresSince = memory.failuresSince;
+export function addOutageDelta(db: ThrottleState, delta: ThrottleState): void {
+  if (delta.failures > 0) {
+    db.failuresSince = db.failures > 0 && db.failuresSince ? Math.min(db.failuresSince, delta.failuresSince || db.failuresSince) : delta.failuresSince;
+    db.failures += delta.failures;
   }
-  db.events = Array.from(new Set([...db.events, ...memory.events])).sort((a, b) => a - b);
+  if (delta.lockedUntil > db.lockedUntil) {
+    db.lockedUntil = delta.lockedUntil;
+    db.lockLevel = Math.max(db.lockLevel, delta.lockLevel);
+    db.lastLockedAt = Math.max(db.lastLockedAt, delta.lastLockedAt);
+  }
+  if (delta.events.length > 0) db.events = Array.from(new Set([...db.events, ...delta.events])).sort((a, b) => a - b);
+}
+
+/** Takes a delta that was added to the database back out of the memory row (what came in meanwhile stays). */
+function subtractOutageDelta(mem: ThrottleState, added: ThrottleState): void {
+  mem.failures = Math.max(0, mem.failures - added.failures);
+  if (mem.failures === 0) mem.failuresSince = 0;
+  const gone = new Set(added.events);
+  mem.events = mem.events.filter((t) => !gone.has(t));
+  if (mem.lockedUntil === added.lockedUntil) {
+    mem.lockedUntil = 0;
+    mem.lockLevel = 0;
+    mem.lastLockedAt = 0;
+  }
+  if (mem.codeHash === added.codeHash) {
+    mem.codeHash = null;
+    mem.codeExpiresAt = 0;
+  }
 }
 
 /**
  * The database store, falling back to process memory when the database cannot be used.
  *
- * Memory mirrors every row this process last saved to the database, so during an outage the
- * fallback starts from the last known counts rather than from zero. Rows changed in memory while
- * the database was failing are marked; the next database update of such a row first merges the
- * memory copy in (mergeOutageState), then clears the mark. So with a database that fails on
- * alternate calls, 10 wrong passwords still lock the address (B-102). A row with no outage changes
- * is never merged, so memory that is stale because another instance cleared the row (a successful
- * sign-in elsewhere) cannot bring old failures back.
+ * During an outage the memory row holds only what changed since the outage began (it starts
+ * empty, as before B-102): failures, events and any lock started. When the database answers again,
+ * the next update of that row first adds those deltas to the database's row (addOutageDelta), then
+ * runs as usual, and the deltas are taken out of memory. So failures split between the database
+ * and memory all end up counted in one row (with a database that fails on alternate calls, the
+ * 10th failure locks the address, at the latest on the next check that reaches the database),
+ * and memory never brings back state another instance cleared.
  */
 export class ResilientThrottleStore implements ThrottleStore {
   private lastWarn = 0;
-  /** Rows (scope + key digest) changed in memory while the database failed, oldest first, with a change count. */
-  private readonly outageRows = new Map<string, number>();
-  private outageSeq = 0;
+  /** Rows (scope + key digest) with outage deltas in memory, oldest first. */
+  private readonly outageRows = new Set<string>();
 
   constructor(
     private readonly db: ThrottleStore = new DbThrottleStore(),
@@ -286,30 +310,24 @@ export class ResilientThrottleStore implements ThrottleStore {
     const ids = rows.map((r) => this.rowId(r));
     if (this.dbUsable()) {
       try {
-        // Copies of the outage rows' memory state, read before the database transaction.
-        const seen = ids.map((id) => this.outageRows.get(id));
-        const outage = seen.map((v) => v !== undefined);
-        const memoryStates = outage.some(Boolean)
-          ? await this.memory.updateMany(rows, (states) => states.map(cloneState))
-          : null;
-        let saved: ThrottleState[] = [];
+        const outage = ids.map((id) => this.outageRows.has(id));
+        // Copies of the outage deltas, read before the database transaction.
+        const deltas = outage.some(Boolean) ? await this.memory.updateMany(rows, (states) => states.map(cloneState)) : null;
         const result = await this.db.updateMany(rows, (states) => {
-          if (memoryStates) states.forEach((st, i) => { if (outage[i]) mergeOutageState(st, memoryStates[i]); });
-          const out = fn(states);
-          saved = states.map(cloneState);
-          return out;
+          if (deltas) states.forEach((st, i) => { if (outage[i]) addOutageDelta(st, deltas[i]); });
+          return fn(states);
         });
-        // Committed: mirror the saved rows in memory and clear their outage marks. A row another
-        // request changed in memory meanwhile (its database call failed) keeps that change and its
-        // mark; the saved counts are merged into it instead of overwriting it.
-        const changedMeanwhile = ids.map((id, i) => this.outageRows.has(id) && this.outageRows.get(id) !== seen[i]);
-        await this.memory.updateMany(rows, (states) =>
-          states.forEach((st, i) => {
-            if (changedMeanwhile[i]) mergeOutageState(st, saved[i]);
-            else Object.assign(st, cloneState(saved[i]));
-          })
-        );
-        ids.forEach((id, i) => { if (!changedMeanwhile[i]) this.outageRows.delete(id); });
+        if (deltas) {
+          // Committed: take the added deltas out of memory. Anything another request added in
+          // the meantime (its database call failed) stays, with its mark.
+          const left = await this.memory.updateMany(rows, (states) =>
+            states.map((st, i) => {
+              if (outage[i]) subtractOutageDelta(st, deltas[i]);
+              return isEmptyState(st);
+            })
+          );
+          ids.forEach((id, i) => { if (outage[i] && left[i]) this.outageRows.delete(id); });
+        }
         return result;
       } catch (err) {
         const now = Date.now();
@@ -322,10 +340,10 @@ export class ResilientThrottleStore implements ThrottleStore {
       const result = await this.memory.updateMany(rows, fn);
       for (const id of ids) {
         this.outageRows.delete(id); // re-insert: oldest first
-        this.outageRows.set(id, ++this.outageSeq);
+        this.outageRows.add(id);
       }
       while (this.outageRows.size > MAX_MEMORY_KEYS) {
-        const oldest = this.outageRows.keys().next().value;
+        const oldest = this.outageRows.values().next().value;
         if (oldest === undefined) break;
         this.outageRows.delete(oldest);
       }
@@ -336,7 +354,7 @@ export class ResilientThrottleStore implements ThrottleStore {
 
   async clearScope(scope: string): Promise<void> {
     await this.memory.clearScope(scope);
-    for (const id of Array.from(this.outageRows.keys())) if (id.startsWith(`${scope}\u0000`)) this.outageRows.delete(id);
+    for (const id of Array.from(this.outageRows)) if (id.startsWith(`${scope}\u0000`)) this.outageRows.delete(id);
     if (this.dbUsable()) await this.db.clearScope(scope).catch(() => {});
   }
 }

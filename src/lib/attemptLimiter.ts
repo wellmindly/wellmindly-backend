@@ -1,4 +1,4 @@
-import { authThrottleStore, ThrottleStore } from './authThrottleStore';
+import { authThrottleStore, ThrottleStore, type ThrottleState } from './authThrottleStore';
 
 /**
  * Per-address attempt counters: the sign-in failure lockout and the counselor
@@ -71,6 +71,18 @@ export const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 export const LOGIN_LOCK_STEPS_MS = [5 * 60 * 1000, 15 * 60 * 1000, 30 * 60 * 1000];
 export const LOGIN_LOCK_MEMORY_MS = 24 * 60 * 60 * 1000;
 
+/** Starts a lock (escalating while locks keep coming) and ends the streak. Returns the lock length in ms. */
+function startLock(s: ThrottleState, now: number): number {
+  const escalate = s.lockLevel > 0 && now - s.lastLockedAt < LOGIN_LOCK_MEMORY_MS;
+  s.lockLevel = escalate ? s.lockLevel + 1 : 1;
+  s.lastLockedAt = now;
+  const lockMs = LOGIN_LOCK_STEPS_MS[Math.min(s.lockLevel, LOGIN_LOCK_STEPS_MS.length) - 1];
+  s.lockedUntil = now + lockMs;
+  s.failures = 0;
+  s.failuresSince = 0;
+  return lockMs;
+}
+
 export class LoginLockout {
   constructor(private readonly store: ThrottleStore = authThrottleStore, private readonly scope = 'login') {}
 
@@ -82,6 +94,11 @@ export class LoginLockout {
       if (s.lockLevel && now - s.lastLockedAt >= LOGIN_LOCK_MEMORY_MS) {
         s.lockLevel = 0;
         s.lastLockedAt = 0;
+      }
+      // A streak can reach the limit without a lock when failures counted during a database
+      // outage are added back on recovery (ResilientThrottleStore, B-102): lock now.
+      if (s.failures >= LOGIN_MAX_FAILURES && now - s.failuresSince < LOGIN_FAILURE_WINDOW_MS) {
+        return Math.ceil(startLock(s, now) / 1000);
       }
       return 0;
     });
@@ -98,14 +115,7 @@ export class LoginLockout {
       }
       s.failures += 1;
       if (s.failures < LOGIN_MAX_FAILURES) return 0;
-      const escalate = s.lockLevel > 0 && now - s.lastLockedAt < LOGIN_LOCK_MEMORY_MS;
-      s.lockLevel = escalate ? s.lockLevel + 1 : 1;
-      s.lastLockedAt = now;
-      const lockMs = LOGIN_LOCK_STEPS_MS[Math.min(s.lockLevel, LOGIN_LOCK_STEPS_MS.length) - 1];
-      s.lockedUntil = now + lockMs;
-      s.failures = 0;
-      s.failuresSince = 0;
-      return Math.ceil(lockMs / 1000);
+      return Math.ceil(startLock(s, now) / 1000);
     });
   }
 
