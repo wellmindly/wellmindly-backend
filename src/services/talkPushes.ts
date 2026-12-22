@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { hasBlocked } from './talkBlocks';
 import { TalkStatus } from '../generated/prisma/enums';
 import { isCrisisFlagged, TALK_CRISIS_APPROVE_ACTION } from './talkModeration';
 import { TALK_AUTO_FLAG_ACTION, TALK_ESCALATE_ACTIONS } from './talkEscalation';
@@ -53,6 +54,8 @@ export async function pushTalkReply(replyId: string, now: Date = new Date()): Pr
     const note = reply.note;
     if (!note || note.status !== TalkStatus.APPROVED || note.authorDeletedAt) return null;
     if (note.userId === reply.userId) return null;
+    // The note's author blocked the replier: no push (the reply is hidden for them too).
+    if (await hasBlocked(note.userId, reply.userId)) return null;
     if ((await isCrisisFlagged('TalkReply', reply.id)) || (await isCrisisFlagged('TalkNote', note.id))) return null;
     if (await threadHasCrisisHistory(note.id, note.replies.map((r) => r.id))) return null;
     return await pushToStudent(note.userId, 'talk_reply', talkReplyDedupeKey(note.userId, now), now, TALK_REPLY_INTERVAL_MS);

@@ -20,6 +20,7 @@ import {
   AUTHOR_DELETED_APPROVE_ERROR,
 } from '../services/talkModeration';
 import { TALK_CRISIS_AUTHOR_DELETED_ACTION, AUTHOR_DELETED_CRISIS_RETENTION_DAYS } from '../services/talkRetention';
+import { blockedAuthorIds, type BlockView } from '../services/talkBlocks';
 
 const router = Router();
 
@@ -515,12 +516,14 @@ router.get('/me/activity', authenticateJWT, async (req: Request, res: Response) 
     });
     if (notes.length === 0) return res.status(200).json({ items: [], total: 0 });
 
+    const blocked = await blockedAuthorIds(userId);
     const grouped = await prisma.talkReply.groupBy({
       by: ['noteId'],
       where: {
         noteId: { in: notes.map((n) => n.id) },
         status: TalkStatus.APPROVED,
-        userId: { not: userId },
+        // Not the viewer's own replies, and not those of students they blocked.
+        userId: blocked.length > 0 ? { notIn: [userId, ...blocked] } : { not: userId },
         createdAt: { gt: since },
       },
       _count: { _all: true },
@@ -569,6 +572,9 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
       orderBy.createdAt = 'desc';
     }
 
+    // Students the viewer blocked: their notes and replies are left out for the viewer only.
+    const blocked = await blockedAuthorIds(userId);
+
     const notes = await prisma.talkNote.findMany({
       where: {
         roomId: req.params.roomId as string,
@@ -576,6 +582,7 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
         authorDeletedAt: null,
         // A note the viewer reported is hidden for them straight away.
         reports: { none: { userId } },
+        ...(blocked.length > 0 ? { userId: { notIn: blocked } } : {}),
         OR: [
           { status: TalkStatus.APPROVED },
           { userId: userId }, // Author can see their own flagged/pending notes
@@ -597,6 +604,7 @@ router.get('/rooms/:roomId/notes', authenticateJWT, async (req: Request, res: Re
         replies: {
           where: {
             reports: { none: { userId } },
+            ...(blocked.length > 0 ? { userId: { notIn: blocked } } : {}),
             OR: [
               { status: TalkStatus.APPROVED },
               { userId: userId },
@@ -1073,6 +1081,127 @@ router.post('/replies/:replyId/report', authenticateJWT, async (req: Request, re
 });
 
 // DELETE /notes/:noteId - Delete user's own note
+// ==========================================
+// Blocking (Apple guideline 1.2, Google Play UGC policy)
+// ==========================================
+// Clients never get user ids, so a block is made from a note or reply the student can see and
+// resolved to its author here. A block hides that student's notes and replies from the blocker
+// only and stops reply pushes from them; moderation and the crisis flow are unaffected.
+
+const blockView = (b: { id: string; nickname: string; avatar: string | null; createdAt: Date }): BlockView => ({
+  id: b.id,
+  nickname: b.nickname,
+  avatar: b.avatar === null ? null : safeTalkAvatar(b.avatar),
+  createdAt: b.createdAt,
+});
+
+// POST /blocks - Block the author of a note or reply. Body: { noteId } or { replyId }.
+router.post('/blocks', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.sub;
+    if (!userId) {
+      res.status(401).json({ error: 'User ID missing' });
+      return;
+    }
+    const body = (req.body || {}) as { noteId?: unknown; replyId?: unknown };
+    const noteId = typeof body.noteId === 'string' && body.noteId ? body.noteId : null;
+    const replyId = typeof body.replyId === 'string' && body.replyId ? body.replyId : null;
+    if ((noteId ? 1 : 0) + (replyId ? 1 : 0) !== 1) {
+      res.status(400).json({ error: 'Send noteId or replyId' });
+      return;
+    }
+
+    // Only a post the student can see: approved, not withdrawn by its author, under a visible note.
+    // Anything else is "not found", so the route cannot be used to probe hidden posts.
+    let author: { userId: string; nickname: string; avatar: string | null } | null = null;
+    if (noteId) {
+      const note = await prisma.talkNote.findUnique({
+        where: { id: noteId },
+        select: { userId: true, nickname: true, avatar: true, status: true, authorDeletedAt: true },
+      });
+      if (note && note.status === TalkStatus.APPROVED && !note.authorDeletedAt) author = note;
+      else if (note && note.userId === userId) author = note;
+    } else if (replyId) {
+      const reply = await prisma.talkReply.findUnique({
+        where: { id: replyId },
+        select: { userId: true, nickname: true, avatar: true, status: true, note: { select: { status: true, authorDeletedAt: true, userId: true } } },
+      });
+      const noteVisible = reply?.note && !reply.note.authorDeletedAt && (reply.note.status === TalkStatus.APPROVED || reply.note.userId === userId);
+      if (reply && noteVisible && reply.status === TalkStatus.APPROVED) author = reply;
+      else if (reply && reply.userId === userId) author = reply;
+    }
+    if (!author) {
+      res.status(404).json({ error: noteId ? 'Note not found' : 'Reply not found' });
+      return;
+    }
+    if (author.userId === userId) {
+      res.status(400).json({ error: "You can't block yourself." });
+      return;
+    }
+
+    // Idempotent: blocking someone already blocked returns the existing block (200).
+    const existing = await prisma.talkBlock.findUnique({
+      where: { blockerId_blockedId: { blockerId: userId, blockedId: author.userId } },
+    });
+    if (existing) {
+      res.status(200).json({ block: blockView(existing) });
+      return;
+    }
+    try {
+      const created = await prisma.talkBlock.create({
+        data: { blockerId: userId, blockedId: author.userId, nickname: author.nickname, avatar: author.avatar },
+      });
+      res.status(201).json({ block: blockView(created) });
+    } catch (e: any) {
+      // Two taps at once: the unique pair makes the second one find the first.
+      if (e?.code !== 'P2002') throw e;
+      const row = await prisma.talkBlock.findUnique({
+        where: { blockerId_blockedId: { blockerId: userId, blockedId: author.userId } },
+      });
+      res.status(200).json({ block: blockView(row!) });
+    }
+  } catch (err: any) {
+    console.error('Error blocking:', err?.code || err?.name);
+    res.status(500).json({ error: 'Failed to block' });
+  }
+});
+
+// GET /blocks - The student's own blocks, newest first.
+router.get('/blocks', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.sub;
+    if (!userId) {
+      res.status(401).json({ error: 'User ID missing' });
+      return;
+    }
+    const rows = await prisma.talkBlock.findMany({
+      where: { blockerId: userId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, nickname: true, avatar: true, createdAt: true },
+    });
+    res.status(200).json({ blocks: rows.map(blockView) });
+  } catch (err: any) {
+    console.error('Error listing blocks:', err?.code || err?.name);
+    res.status(500).json({ error: 'Failed to load blocks' });
+  }
+});
+
+// DELETE /blocks/:blockId - Unblock. Idempotent: an unknown or someone else's id changes nothing.
+router.delete('/blocks/:blockId', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.sub;
+    if (!userId) {
+      res.status(401).json({ error: 'User ID missing' });
+      return;
+    }
+    const { count } = await prisma.talkBlock.deleteMany({ where: { id: req.params.blockId as string, blockerId: userId } });
+    res.status(200).json({ success: true, removed: count > 0 });
+  } catch (err: any) {
+    console.error('Error unblocking:', err?.code || err?.name);
+    res.status(500).json({ error: 'Failed to unblock' });
+  }
+});
+
 router.delete('/notes/:noteId', authenticateJWT, async (req: Request, res: Response) => {
   try {
     const userId = req.user?.sub;
