@@ -364,45 +364,52 @@ const YEARS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH_PLUS', 'POSTGRADUATE'];
 const FACULTIES = ['ARTS_HUMANITIES', 'BUSINESS', 'ENGINEERING_TECH', 'HEALTH_MEDICINE', 'LAW', 'SCIENCES', 'SOCIAL_SCIENCES', 'OTHER'];
 const CANDIDATE_GROUP_BY = ['yearOfStudy', 'faculty', 'Faculty', 'FACULTY', 'yearofstudy', 'year', 'department', 'school', 'gender', 'universityId', 'email', 'id', 'role', 'createdAt'];
 
-function rankOf(rows: number[][]): number {
-  const m = rows.map((r) => r.slice());
-  const cols = m[0]?.length ?? 0;
-  let rk = 0;
-  for (let c = 0; c < cols && rk < m.length; c++) {
-    let p = -1;
-    let best = 1e-9;
-    for (let i = rk; i < m.length; i++) if (Math.abs(m[i][c]) > best) { best = Math.abs(m[i][c]); p = i; }
-    if (p < 0) continue;
-    [m[rk], m[p]] = [m[p], m[rk]];
-    for (let i = 0; i < m.length; i++) if (i !== rk) { const f = m[i][c] / m[rk][c]; if (f) for (let k = c; k < cols; k++) m[i][k] -= f * m[rk][k]; }
-    rk++;
-  }
-  return rk;
-}
-
-/** A union of 1-9 students (made of whole atoms) that is a linear combination of published sets, or null. */
+/**
+ * A union of 1-9 students that is a linear combination of published sets, or null.
+ * Atoms that no published set tells apart form one class; every vector in the span is constant
+ * on a class, so only unions of whole classes need testing (an exact reduction, not a sample).
+ * Membership is tested against a basis reduced once.
+ */
 function smallSetInSpan(published: Set<string>[], universe: string[], atomOf: (u: string) => string): string | null {
   if (published.length === 0) return null;
   const atoms = new Map<string, string[]>();
   for (const u of universe) atoms.set(atomOf(u), [...(atoms.get(atomOf(u)) ?? []), u]);
-  const keys = [...atoms.keys()];
-  const vec = (set: Set<string>) => keys.map((k) => {
-    const members = atoms.get(k)!;
-    const n = members.filter((u) => set.has(u)).length;
-    if (n !== 0 && n !== members.length) throw new Error('published set splits an atom');
-    return n === 0 ? 0 : 1;
-  });
-  const M = published.map(vec);
-  const base = rankOf(M);
-  const small = keys.map((k, i) => ({ k, i, n: atoms.get(k)!.length })).filter((a) => a.n < MIN_COHORT_SIZE);
+  // Each atom's membership signature across the published sets.
+  const classes = new Map<string, { names: string[]; n: number; col: number[] }>();
+  for (const [k, members] of atoms) {
+    const col = published.map((set) => {
+      const n = members.filter((u) => set.has(u)).length;
+      if (n !== 0 && n !== members.length) throw new Error('published set splits an atom');
+      return n === 0 ? 0 : 1;
+    });
+    const sig = col.join('');
+    const c = classes.get(sig) ?? { names: [], n: 0, col };
+    c.names.push(k);
+    c.n += members.length;
+    classes.set(sig, c);
+  }
+  const cls = [...classes.values()];
+  // Rows = published sets over class columns; reduce to a basis once.
+  const basis: { pivot: number; row: number[] }[] = [];
+  const reduce = (v: number[]) => {
+    const r = v.slice();
+    for (const b of basis) if (Math.abs(r[b.pivot]) > 1e-9) { const f = r[b.pivot] / b.row[b.pivot]; for (let k = 0; k < r.length; k++) r[k] -= f * b.row[k]; }
+    return r;
+  };
+  for (let i = 0; i < published.length; i++) {
+    const r = reduce(cls.map((c) => c.col[i]));
+    const pivot = r.findIndex((x) => Math.abs(x) > 1e-9);
+    if (pivot >= 0) basis.push({ pivot, row: r });
+  }
+  const inSpan = (v: number[]) => reduce(v).every((x) => Math.abs(x) < 1e-9);
+  const small = cls.map((c, i) => ({ ...c, i })).filter((c) => c.n < MIN_COHORT_SIZE);
   let found: string | null = null;
-  let tried = 0;
   const dfs = (start: number, chosen: typeof small, total: number) => {
-    if (found || tried++ > 50_000) return;
+    if (found) return;
     if (chosen.length) {
-      const v = keys.map(() => 0);
-      for (const a of chosen) v[a.i] = 1;
-      if (rankOf([...M, v]) === base) { found = chosen.map((a) => `${a.k}(${a.n})`).join(' + '); return; }
+      const v = cls.map(() => 0);
+      for (const c of chosen) v[c.i] = 1;
+      if (inSpan(v)) { found = chosen.map((c) => `${c.names.join('|')}(${c.n})`).join(' + '); return; }
     }
     for (let j = start; j < small.length; j++) if (total + small[j].n < MIN_COHORT_SIZE) dfs(j + 1, [...chosen, small[j]], total + small[j].n);
   };
@@ -456,9 +463,10 @@ describe('cross-dimension attacker: no second dimension exists to combine with',
       const results: Q[] = s.filter(() => r() < 0.8).map((userId) => ({ userId, quizId: 'q1', overallScore: Math.floor(r() * 40) }));
       mock(users, checkins, results);
 
-      // Every view the API will give.
-      const views = [];
-      for (const g of [null, ...CANDIDATE_GROUP_BY]) {
+      // Every view the API will give. The first test checks all candidate values; here the plain
+      // view, year and faculty are enough (anything else is refused the same way).
+      const views: any[] = [];
+      for (const g of [null, 'yearOfStudy', 'faculty']) {
         const res = await get(g ? `?groupBy=${g}` : '');
         if (res.status === 200) views.push(res.body);
       }
