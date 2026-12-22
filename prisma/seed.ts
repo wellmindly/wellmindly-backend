@@ -4,6 +4,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import 'dotenv/config';
 import { seedTargetAllowed } from '../src/lib/seedGuard';
+import { emotionalLabelFor } from '../src/lib/quizScoring';
 
 // Local and CI databases only: see src/lib/seedGuard.ts.
 if (!seedTargetAllowed(process.env.DATABASE_URL)) {
@@ -40,7 +41,7 @@ const quizzesToSeed = [
     title: "Emotional check-in",
     description: "A two-minute snapshot. See how you’re really doing, and watch it shift over the weeks.",
     category: "Wellbeing",
-    maxScore: 35,
+    maxScore: 30,
     questions: [
       { text: "I feel like my daily load is comfortable and manageable." },
       { text: "I wake up feeling fresh, rested, and recharged." },
@@ -56,7 +57,7 @@ const quizzesToSeed = [
     title: "Mood snapshot",
     description: "A one-tap picture check. Fast, honest, and it adds a tile to your moodboard.",
     category: "Quick",
-    maxScore: 88,
+    maxScore: 100,
     questions: [
       { text: "Which feels most like right now?" }
     ],
@@ -128,7 +129,7 @@ const quizzesToSeed = [
     title: "Signature strengths",
     description: "Your top character strengths: the qualities you lead with, on a card made to share.",
     category: "Strengths",
-    maxScore: 60,
+    maxScore: 100,
     questions: [
       { text: "I light up at new things - questions, ideas, and rabbit holes." },
       { text: "I prefer to go deep rather than wide to actually understand things." },
@@ -149,7 +150,7 @@ const quizzesToSeed = [
     title: "Personality profile",
     description: "Five core traits that add up to an archetype that’s unmistakably you.",
     category: "Identity",
-    maxScore: 50,
+    maxScore: 100,
     questions: [
       { text: "I love trying new experiences and ideas." },
       { text: "I have a vivid imagination and enjoy abstract thinking." },
@@ -168,7 +169,7 @@ const quizzesToSeed = [
     title: "What matters most",
     description: "A quick this-or-that that reveals the values you quietly lead with.",
     category: "Values",
-    maxScore: 8,
+    maxScore: 100,
     questions: [
       { text: "A surprising adventure vs. A safe, settled plan" },
       { text: "Deep time with one friend vs. Winning at something hard" },
@@ -188,7 +189,7 @@ const quizzesToSeed = [
     title: "Strength & shadow",
     description: "Your greatest strength and its flip side: usually the same trait, turned up.",
     category: "Insight",
-    maxScore: 40,
+    maxScore: 100,
     questions: [
       { text: "I deeply feel what the people around me are feeling." },
       { text: "I notice straight away when someone’s a bit off." },
@@ -219,18 +220,32 @@ const quizzesToSeed = [
   }
 ];
 
-function getMockClassification(quizTitle: string, score: number): string {
+// Mood snapshot stores the tone of the picked option (MOOD_OPTIONS in src/lib/quizScoring.ts).
+const MOCK_MOOD_TONES = [88, 64, 55, 48, 40, 20];
+const FIXED_100_QUIZZES = new Set(["Signature strengths", "Personality profile", "What matters most", "Strength & shadow"]);
+
+/** A score the scoring code could have produced, with the six Emotional check-in answers behind it. */
+function mockScore(quizTitle: string, maxScore: number): { score: number; responses?: number[] } {
   if (quizTitle === "Emotional check-in") {
-    const avg = score / 7;
-    let label = "Heavier Stretch";
-    if (avg >= 4) label = "Doing Well";
-    else if (avg >= 2.5) label = "Finding Footing";
+    const responses = Array.from({ length: 6 }, () => randomInt(2, 5));
+    return { score: responses.reduce((a, b) => a + b, 0), responses };
+  }
+  if (quizTitle === "Mood snapshot") return { score: MOCK_MOOD_TONES[randomInt(0, MOCK_MOOD_TONES.length - 1)] };
+  // The scoring code stores 100 for every result of these four.
+  if (FIXED_100_QUIZZES.has(quizTitle)) return { score: 100 };
+  return { score: randomInt(Math.round(maxScore * 0.4), maxScore) };
+}
+
+function getMockClassification(quizTitle: string, score: number, responses?: number[]): string {
+  if (quizTitle === "Emotional check-in") {
+    // The label the scoring code gives this total (six answers, out of 30).
+    const label = emotionalLabelFor(score);
 
     return JSON.stringify({
       classification: label,
       aiFeedback: {
-        headline: label === "Doing Well" ? "Steady flow" : label === "Finding Footing" ? "Steering through standard days" : "Feeling a bit weighed down",
-        narrative: label === "Doing Well" ? "You have a solid rhythm going. Your energy and connections feel supportive." : "Things are a bit mixed. You have steady moments but are carrying a noticeable load.",
+        headline: label === "Feeling steady" ? "Steady flow" : label === "Mostly okay" ? "Steering through standard days" : "Feeling a bit weighed down",
+        narrative: label === "Feeling steady" ? "You have a solid rhythm going. Your energy and connections feel supportive." : "Things are a bit mixed. You have steady moments but are carrying a noticeable load.",
         tip: "Write down three small things that helped you breathe easier today.",
         insights: [
           "Your connections provide a real sense of belonging right now.",
@@ -240,16 +255,11 @@ function getMockClassification(quizTitle: string, score: number): string {
       answers: {
         scores: { "Breathing room": Math.round(score * 2.8), "Rested": Math.round(score * 2.5) },
         summary: label,
-        responses: [4, 3, 3, 4, 4, 3, 4]
+        responses: responses ?? [4, 3, 3, 4, 4, 3]
       }
     });
   } else if (quizTitle === "Mood snapshot") {
-    let label = "Steady";
-    if (score >= 88) label = "Bright";
-    else if (score >= 64) label = "Steady";
-    else if (score >= 48) label = "Tender";
-    else if (score >= 40) label = "Tangled";
-    else label = "Heavy";
+    const label = ({ 88: "Bright", 64: "Steady", 55: "Wired", 48: "Tender", 40: "Tangled", 20: "Heavy" } as Record<number, string>)[score] ?? "Steady";
 
     return JSON.stringify({
       classification: label,
@@ -417,8 +427,8 @@ async function main() {
         if (targetQuiz) {
           // Generate 3 entries per quiz staggered over 14 days
           for (let dayAgo = 12; dayAgo >= 0; dayAgo -= 5) {
-            const score = randomInt(Math.round(targetQuiz.maxScore * 0.4), targetQuiz.maxScore);
-            const classification = getMockClassification(qTitle, score);
+            const { score, responses } = mockScore(qTitle, targetQuiz.maxScore);
+            const classification = getMockClassification(qTitle, score, responses);
             const completedAt = new Date();
             completedAt.setDate(completedAt.getDate() - dayAgo - randomInt(0, 2));
 
