@@ -3,11 +3,11 @@ import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import 'dotenv/config';
-import { seedTargetAllowed } from '../src/lib/seedGuard';
+import { seedRefusalMessage, seedTargetAllowed } from '../src/lib/seedGuard';
 
-// Local and CI databases only: see src/lib/seedGuard.ts.
+// Local and CI databases only (never the production tunnel): see src/lib/seedGuard.ts.
 if (!seedTargetAllowed(process.env.DATABASE_URL)) {
-  console.error('Refusing to seed: DATABASE_URL is not a local database. The seed is for local and CI databases only.');
+  console.error(seedRefusalMessage(process.env.DATABASE_URL));
   process.exit(1);
 }
 
