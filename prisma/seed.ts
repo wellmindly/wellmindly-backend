@@ -4,6 +4,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import 'dotenv/config';
 import { seedTargetAllowed } from '../src/lib/seedGuard';
+import { emotionalLabelFor } from '../src/lib/quizScoring';
 
 // Local and CI databases only: see src/lib/seedGuard.ts.
 if (!seedTargetAllowed(process.env.DATABASE_URL)) {
@@ -221,6 +222,7 @@ const quizzesToSeed = [
 
 // Mood snapshot stores the tone of the picked option (MOOD_OPTIONS in src/lib/quizScoring.ts).
 const MOCK_MOOD_TONES = [88, 64, 55, 48, 40, 20];
+const FIXED_100_QUIZZES = new Set(["Signature strengths", "Personality profile", "What matters most", "Strength & shadow"]);
 
 /** A score the scoring code could have produced, with the six Emotional check-in answers behind it. */
 function mockScore(quizTitle: string, maxScore: number): { score: number; responses?: number[] } {
@@ -229,17 +231,15 @@ function mockScore(quizTitle: string, maxScore: number): { score: number; respon
     return { score: responses.reduce((a, b) => a + b, 0), responses };
   }
   if (quizTitle === "Mood snapshot") return { score: MOCK_MOOD_TONES[randomInt(0, MOCK_MOOD_TONES.length - 1)] };
+  // The scoring code stores 100 for every result of these four.
+  if (FIXED_100_QUIZZES.has(quizTitle)) return { score: 100 };
   return { score: randomInt(Math.round(maxScore * 0.4), maxScore) };
 }
 
 function getMockClassification(quizTitle: string, score: number, responses?: number[]): string {
   if (quizTitle === "Emotional check-in") {
-    // Same bands as EMOTIONAL_BANDS in src/lib/quizScoring.ts (score out of 30).
-    const pct = (score / 30) * 100;
-    let label = "A heavy stretch";
-    if (pct >= 70) label = "Feeling steady";
-    else if (pct >= 50) label = "Mostly okay";
-    else if (pct >= 30) label = "Running a bit low";
+    // The label the scoring code gives this total (six answers, out of 30).
+    const label = emotionalLabelFor(score);
 
     return JSON.stringify({
       classification: label,
