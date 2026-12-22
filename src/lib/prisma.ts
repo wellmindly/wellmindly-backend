@@ -31,7 +31,12 @@ const adapter = new PrismaPg(pool);
 
 // The Apple refresh token is a credential: never return it unless a query opts in
 // with `select: { appleRefreshToken: true }` (see deleteUserAndAssociatedData).
-export const prismaClientOptions = { omit: { user: { appleRefreshToken: true } } } as const;
+// Year of study and faculty are the student's own optional details: never returned unless a
+// query opts in with `select` (the student's own profile routes, and the university metrics,
+// which only ever report them as groups of at least 10 students).
+export const prismaClientOptions = {
+  omit: { user: { appleRefreshToken: true, yearOfStudy: true, faculty: true } },
+} as const;
 
 const prisma = new PrismaClient({ adapter, ...prismaClientOptions });
 

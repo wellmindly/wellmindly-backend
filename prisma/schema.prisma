@@ -73,6 +73,11 @@ model User {
   notifications     Notification[]
   deviceTokens      DeviceToken[]
   notificationPreference NotificationPreference?
+  /// Optional, set by the student (src/lib/studyDetails.ts for the allowed values; the database
+  /// checks them too). Omitted from every query by default (src/lib/prisma.ts): only the
+  /// student's own routes select them, and universities see them only as k=10 groups.
+  yearOfStudy       String?
+  faculty           String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

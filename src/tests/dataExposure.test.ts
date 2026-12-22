@@ -146,3 +146,33 @@ describe('redactEmail', () => {
     expect(redactEmail(undefined)).toBe('[redacted]');
   });
 });
+
+describe('study details (year of study, faculty) are never returned per student by default', () => {
+  it('the Prisma client omits both fields from every user query unless a query opts in', async () => {
+    const { prismaClientOptions } = await vi.importActual<typeof import('../lib/prisma')>('../lib/prisma');
+    expect(prismaClientOptions.omit.user).toMatchObject({ yearOfStudy: true, faculty: true });
+  });
+
+  it('only the student-facing files and the university aggregates name the fields', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const root = path.join(__dirname, '..');
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          if (!['generated', 'tests'].includes(e.name)) walk(p);
+        } else if (p.endsWith('.ts')) files.push(p);
+      }
+    };
+    walk(root);
+    // A new file that selects these fields must be reviewed against the k=10 rule (routes/university.ts)
+    // and added here on purpose.
+    const allowed = new Set(['lib/studyDetails.ts', 'lib/prisma.ts', 'routes/auth.ts', 'routes/students.ts', 'routes/university.ts']);
+    const naming = files
+      .filter((f) => /\b(yearOfStudy|faculty)\b/.test(fs.readFileSync(f, 'utf8')))
+      .map((f) => path.relative(root, f).split(path.sep).join('/'));
+    expect(naming.filter((f) => !allowed.has(f))).toEqual([]);
+  });
+});
