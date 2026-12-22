@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 
-// Campus mood trends and the one optional group view (year of study OR faculty), through the
+// Campus mood trends and the one optional group view (year of study only), through the
 // real route with a mocked Prisma client. The property tests play the attacker: from the shown
 // and hidden cells of the campus view and of a group view, every remainder that can be worked
 // out by subtraction must cover 0 or at least 10 students.
@@ -154,11 +154,10 @@ describe('campus mood trend', () => {
 });
 
 describe('group view: one dimension at a time', () => {
-  it('accepts yearOfStudy or faculty, and refuses anything else or both at once', async () => {
+  it('accepts yearOfStudy only, and refuses faculty, anything else or two at once', async () => {
     mock(usersOf(ids(12)), []);
     expect((await get('?groupBy=yearOfStudy')).status).toBe(200);
-    expect((await get('?groupBy=faculty')).status).toBe(200);
-    for (const q of ['?groupBy=yearOfStudy&groupBy=faculty', '?groupBy=email', '?groupBy=', '?groupBy=Faculty', '?groupBy=yearOfStudy,faculty']) {
+    for (const q of ['?groupBy=faculty', '?groupBy=yearOfStudy&groupBy=faculty', '?groupBy=email', '?groupBy=', '?groupBy=Faculty', '?groupBy=yearOfStudy,faculty', '?groupBy=yearofstudy', '?groupBy=yearOfStudy&groupBy=yearOfStudy']) {
       const res = await get(q);
       expect(res.status, q).toBe(400);
     }
@@ -169,8 +168,8 @@ describe('group view: one dimension at a time', () => {
     await get();
     expect(db.user.findMany.mock.calls[0][0].select).toEqual({ id: true });
     db.user.findMany.mockClear();
-    await get('?groupBy=faculty');
-    expect(db.user.findMany.mock.calls[0][0].select).toEqual({ id: true, faculty: true });
+    await get('?groupBy=yearOfStudy');
+    expect(db.user.findMany.mock.calls[0][0].select).toEqual({ id: true, yearOfStudy: true });
   });
 
   it('puts PREFER_NOT and no answer in one "not given" group, hidden like any other', async () => {
@@ -200,21 +199,21 @@ describe('group view: one dimension at a time', () => {
 
   it('a withheld group has no mood or assessment figures at all', async () => {
     const s = ids(30);
-    const users = usersOf(s, (_, i) => ({ faculty: i < 20 ? 'LAW' : i < 25 ? 'BUSINESS' : 'SCIENCES' }));
+    const users = usersOf(s, (_, i) => ({ yearOfStudy: i < 20 ? 'FIRST' : i < 25 ? 'SECOND' : 'THIRD' }));
     mock(users, checkinsFor(s, 4, 3), s.map((userId) => ({ userId, quizId: 'q1', overallScore: 20 })));
-    const by = Object.fromEntries((await get('?groupBy=faculty')).body.groups.items.map((x: any) => [x.key, x]));
-    expect(by.BUSINESS.hidden).toBe(true);
-    expect(by.BUSINESS.moodTrend.every((w: any) => w.hidden && w.averageRating === null)).toBe(true);
-    expect(by.BUSINESS.quizMetrics).toEqual([{ quizId: 'q1', title: 'Stress Check', totalSubmissions: null, averageScore: null }]);
+    const by = Object.fromEntries((await get('?groupBy=yearOfStudy')).body.groups.items.map((x: any) => [x.key, x]));
+    expect(by.SECOND.hidden).toBe(true);
+    expect(by.SECOND.moodTrend.every((w: any) => w.hidden && w.averageRating === null)).toBe(true);
+    expect(by.SECOND.quizMetrics).toEqual([{ quizId: 'q1', title: 'Stress Check', totalSubmissions: null, averageScore: null }]);
   });
 
   it('the campus figures are the same with or without a group view', async () => {
     const s = ids(60);
-    const users = usersOf(s, (_, i) => ({ faculty: ['LAW', 'BUSINESS', 'SCIENCES'][i % 3] }));
+    const users = usersOf(s, (_, i) => ({ yearOfStudy: ['FIRST', 'SECOND', 'THIRD'][i % 3] }));
     const rows = [...checkinsFor(s, 1, (i) => 1 + (i % 5)), ...checkinsFor(s.slice(0, 33), 2, 4)];
     mock(users, rows, s.map((userId, i) => ({ userId, quizId: 'q1', overallScore: i % 40 })));
     const plain = (await get()).body;
-    const grouped = (await get('?groupBy=faculty')).body;
+    const grouped = (await get('?groupBy=yearOfStudy')).body;
     const { groups, ...rest } = grouped;
     expect(groups).toBeDefined();
     expect(rest).toEqual(plain);
@@ -222,7 +221,7 @@ describe('group view: one dimension at a time', () => {
 
   it('assessment figures per group are shown only for quizzes the campus view lists', async () => {
     const s = ids(40);
-    const users = usersOf(s, (_, i) => ({ faculty: i < 20 ? 'LAW' : 'SCIENCES' }));
+    const users = usersOf(s, (_, i) => ({ yearOfStudy: i < 20 ? 'FIRST' : 'SECOND' }));
     // q-small (9 students) is left out; q2 (12 other students) is folded in with it, as on the campus view.
     const results = [
       ...s.map((userId) => ({ userId, quizId: 'q1', overallScore: 10 })),
@@ -230,11 +229,11 @@ describe('group view: one dimension at a time', () => {
       ...s.slice(20, 32).map((userId) => ({ userId, quizId: 'q2', overallScore: 30 })),
     ];
     mock(users, [], results);
-    const body = (await get('?groupBy=faculty')).body;
+    const body = (await get('?groupBy=yearOfStudy')).body;
     expect(body.quizMetrics.map((q: any) => q.quizId)).toEqual(['q1']);
     for (const g of body.groups.items) expect(g.quizMetrics.map((q: any) => q.quizId)).toEqual(['q1']);
-    const law = body.groups.items.find((g: any) => g.key === 'LAW');
-    expect(law.quizMetrics[0]).toEqual({ quizId: 'q1', title: 'Stress Check', totalSubmissions: 20, averageScore: 10 });
+    const first = body.groups.items.find((g: any) => g.key === 'FIRST');
+    expect(first.quizMetrics[0]).toEqual({ quizId: 'q1', title: 'Stress Check', totalSubmissions: 20, averageScore: 10 });
   });
 });
 
@@ -260,13 +259,11 @@ const remainderOk = (total: Set<string>, shownParts: Set<string>[]) => {
 };
 
 describe('attacker-style differencing (property)', () => {
-  for (const dimension of ['yearOfStudy', 'faculty'] as const) {
+  for (const dimension of ['yearOfStudy'] as const) {
     it(`no remainder under 10 across campus vs ${dimension} groups, bands, weeks and quizzes`, async () => {
-      const values = dimension === 'yearOfStudy'
-        ? ['FIRST', 'SECOND', 'THIRD', 'FOURTH_PLUS', 'POSTGRADUATE', 'PREFER_NOT', null]
-        : ['ARTS_HUMANITIES', 'BUSINESS', 'ENGINEERING_TECH', 'HEALTH_MEDICINE', 'LAW', 'SCIENCES', 'SOCIAL_SCIENCES', 'OTHER', 'PREFER_NOT', null];
+      const values = ['FIRST', 'SECOND', 'THIRD', 'FOURTH_PLUS', 'POSTGRADUATE', 'PREFER_NOT', null];
       for (let seed = 1; seed <= 40; seed++) {
-        const r = rng(seed * 7919 + (dimension === 'faculty' ? 1 : 0));
+        const r = rng(seed * 7919);
         const n = 15 + Math.floor(r() * 90);
         const s = ids(n);
         // Skewed groups, so some are small and some large.
@@ -351,12 +348,151 @@ describe('attacker-style differencing (property)', () => {
     });
   }
 
-  it('the two dimensions are never combined: one request answers one dimension', async () => {
-    const s = ids(30);
-    mock(usersOf(s, (_, i) => ({ yearOfStudy: 'FIRST', faculty: i < 15 ? 'LAW' : 'SCIENCES' })), []);
-    const body = (await get('?groupBy=faculty')).body;
-    expect(body.groups.dimension).toBe('faculty');
-    expect(JSON.stringify(body)).not.toContain('FIRST');
-    expect(db.user.findMany.mock.calls[0][0].select).not.toHaveProperty('yearOfStudy');
+});
+
+/* ----------------------------------------------------------------------------
+ * Cross-dimension attacker (after the #111 review). With year AND faculty views,
+ * year-NOT_GIVEN minus faculty-NOT_GIVEN, or a nested pair such as year SECOND minus
+ * faculty LAW, isolated groups of 1-9 students. The fix: year of study is the only
+ * dimension. This test stores both fields on every student, asks the API for every view
+ * it will give (plain and each accepted groupBy), and searches the linear span of every
+ * published set (per week, group sizes, per quiz) for any union of year x faculty cells
+ * holding 1-9 students. Atoms are year x faculty cells, so a faculty-based split would be
+ * found if the API ever leaked one.
+ * -------------------------------------------------------------------------- */
+const YEARS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH_PLUS', 'POSTGRADUATE'];
+const FACULTIES = ['ARTS_HUMANITIES', 'BUSINESS', 'ENGINEERING_TECH', 'HEALTH_MEDICINE', 'LAW', 'SCIENCES', 'SOCIAL_SCIENCES', 'OTHER'];
+const CANDIDATE_GROUP_BY = ['yearOfStudy', 'faculty', 'Faculty', 'FACULTY', 'yearofstudy', 'year', 'department', 'school', 'gender', 'universityId', 'email', 'id', 'role', 'createdAt'];
+
+function rankOf(rows: number[][]): number {
+  const m = rows.map((r) => r.slice());
+  const cols = m[0]?.length ?? 0;
+  let rk = 0;
+  for (let c = 0; c < cols && rk < m.length; c++) {
+    let p = -1;
+    let best = 1e-9;
+    for (let i = rk; i < m.length; i++) if (Math.abs(m[i][c]) > best) { best = Math.abs(m[i][c]); p = i; }
+    if (p < 0) continue;
+    [m[rk], m[p]] = [m[p], m[rk]];
+    for (let i = 0; i < m.length; i++) if (i !== rk) { const f = m[i][c] / m[rk][c]; if (f) for (let k = c; k < cols; k++) m[i][k] -= f * m[rk][k]; }
+    rk++;
+  }
+  return rk;
+}
+
+/** A union of 1-9 students (made of whole atoms) that is a linear combination of published sets, or null. */
+function smallSetInSpan(published: Set<string>[], universe: string[], atomOf: (u: string) => string): string | null {
+  if (published.length === 0) return null;
+  const atoms = new Map<string, string[]>();
+  for (const u of universe) atoms.set(atomOf(u), [...(atoms.get(atomOf(u)) ?? []), u]);
+  const keys = [...atoms.keys()];
+  const vec = (set: Set<string>) => keys.map((k) => {
+    const members = atoms.get(k)!;
+    const n = members.filter((u) => set.has(u)).length;
+    if (n !== 0 && n !== members.length) throw new Error('published set splits an atom');
+    return n === 0 ? 0 : 1;
   });
+  const M = published.map(vec);
+  const base = rankOf(M);
+  const small = keys.map((k, i) => ({ k, i, n: atoms.get(k)!.length })).filter((a) => a.n < MIN_COHORT_SIZE);
+  let found: string | null = null;
+  let tried = 0;
+  const dfs = (start: number, chosen: typeof small, total: number) => {
+    if (found || tried++ > 50_000) return;
+    if (chosen.length) {
+      const v = keys.map(() => 0);
+      for (const a of chosen) v[a.i] = 1;
+      if (rankOf([...M, v]) === base) { found = chosen.map((a) => `${a.k}(${a.n})`).join(' + '); return; }
+    }
+    for (let j = start; j < small.length; j++) if (total + small[j].n < MIN_COHORT_SIZE) dfs(j + 1, [...chosen, small[j]], total + small[j].n);
+  };
+  dfs(0, [], 0);
+  return found;
+}
+
+describe('cross-dimension attacker: no second dimension exists to combine with', () => {
+  it('only yearOfStudy is accepted as a group dimension', async () => {
+    mock(usersOf(ids(30), (_, i) => ({ yearOfStudy: YEARS[i % 5], faculty: FACULTIES[i % 8] })), []);
+    const accepted: string[] = [];
+    for (const g of CANDIDATE_GROUP_BY) if ((await get(`?groupBy=${encodeURIComponent(g)}`)).status === 200) accepted.push(g);
+    expect(accepted).toEqual(['yearOfStudy']);
+  });
+
+  it('faculty is never read or returned by any university view', async () => {
+    const s = ids(60);
+    mock(usersOf(s, (_, i) => ({ yearOfStudy: YEARS[i % 2], faculty: i < 30 ? 'LAW' : 'SCIENCES' })), checkinsFor(s, 3, 4));
+    for (const q of ['', '?groupBy=yearOfStudy']) {
+      db.user.findMany.mockClear();
+      const body = (await get(q)).body;
+      for (const call of db.user.findMany.mock.calls) expect(call[0].select, q).not.toHaveProperty('faculty');
+      const text = JSON.stringify(body);
+      expect(text, q).not.toMatch(/faculty|LAW|SCIENCES/i);
+    }
+  });
+
+  it('no group of 1-9 students is derivable from every view the API gives (weeks, sizes, quizzes)', async () => {
+    let hits: string[] = [];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = rng(seed * 104729);
+      const n = 15 + Math.floor(r() * 100);
+      const s = ids(n);
+      const nested = r() < 0.5 ? FACULTIES[Math.floor(r() * 8)] : null; // a faculty all in one year
+      const nestedYear = YEARS[Math.floor(r() * 5)];
+      const both = r();
+      const users = usersOf(s, () => {
+        let yearOfStudy: string | null = YEARS[Math.floor(r() * r() * 5)];
+        let faculty: string | null = FACULTIES[Math.floor(r() * r() * 8)];
+        if (r() < both * 0.5) { yearOfStudy = null; faculty = null; }
+        if (r() < 0.08) yearOfStudy = r() < 0.5 ? 'PREFER_NOT' : null;
+        if (r() < 0.08) faculty = r() < 0.5 ? 'PREFER_NOT' : null;
+        if (nested && faculty === nested) yearOfStudy = nestedYear;
+        return { yearOfStudy, faculty };
+      });
+      const checkins: C[] = [];
+      for (let w = 0; w < MOOD_WEEKS; w++) {
+        const share = 0.3 + r() * 0.7;
+        for (const userId of s) if (r() < share) checkins.push({ userId, rating: 1 + Math.floor(r() * 5), createdAt: weekDate(w, Math.floor(r() * 7)) });
+      }
+      const results: Q[] = s.filter(() => r() < 0.8).map((userId) => ({ userId, quizId: 'q1', overallScore: Math.floor(r() * 40) }));
+      mock(users, checkins, results);
+
+      // Every view the API will give.
+      const views = [];
+      for (const g of [null, ...CANDIDATE_GROUP_BY]) {
+        const res = await get(g ? `?groupBy=${g}` : '');
+        if (res.status === 200) views.push(res.body);
+      }
+      const norm = (v: string | null | undefined) => (v && v !== 'PREFER_NOT' ? v : 'NOT_GIVEN');
+      const byId = new Map(users.map((u) => [u.id, u]));
+      const atomOf = (u: string) => `${norm(byId.get(u)!.yearOfStudy)}|${norm(byId.get(u)!.faculty)}`;
+      const groupKeyOf = (dimension: string, u: string) => norm((byId.get(u) as any)[dimension]);
+
+      // Group sizes.
+      const sizeSets: Set<string>[] = [new Set(s)];
+      for (const v of views) for (const g of v.groups?.items ?? []) if (!g.hidden) sizeSets.push(new Set(s.filter((u) => groupKeyOf(v.groups.dimension, u) === g.key)));
+      const sizeHit = smallSetInSpan(sizeSets, s, atomOf);
+      if (sizeHit) hits.push(`seed ${seed} sizes: ${sizeHit}`);
+
+      // Weeks (students who checked in that week).
+      views[0].moodTrend.weeks.forEach((cw: any, wi: number) => {
+        const start = Date.parse(`${cw.weekStart}T00:00:00Z`);
+        const everyone = [...new Set(checkins.filter((c) => c.createdAt.getTime() >= start && c.createdAt.getTime() < start + 7 * DAY).map((c) => c.userId))];
+        const sets: Set<string>[] = cw.hidden ? [] : [new Set(everyone)];
+        for (const v of views) for (const g of v.groups?.items ?? []) if (!g.moodTrend[wi].hidden) sets.push(new Set(everyone.filter((u) => groupKeyOf(v.groups.dimension, u) === g.key)));
+        const hit = smallSetInSpan(sets, everyone, atomOf);
+        if (hit) hits.push(`seed ${seed} week ${cw.weekStart}: ${hit}`);
+      });
+
+      // Quiz cells.
+      for (const q of views[0].quizMetrics) {
+        const takers = [...new Set(results.filter((x) => x.quizId === q.quizId).map((x) => x.userId))];
+        const sets: Set<string>[] = [new Set(takers)];
+        for (const v of views) for (const g of v.groups?.items ?? []) if (g.quizMetrics.find((x: any) => x.quizId === q.quizId)?.totalSubmissions !== null) sets.push(new Set(takers.filter((u) => groupKeyOf(v.groups.dimension, u) === g.key)));
+        const hit = smallSetInSpan(sets, takers, atomOf);
+        if (hit) hits.push(`seed ${seed} quiz ${q.quizId}: ${hit}`);
+      }
+      expect(views.length).toBe(2); // the plain view and ?groupBy=yearOfStudy
+    }
+    expect(hits).toEqual([]);
+  }, 120_000);
 });

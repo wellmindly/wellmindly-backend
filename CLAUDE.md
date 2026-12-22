@@ -46,8 +46,9 @@ Required: `DATABASE_URL`, `JWT_SECRET`. Optional: `PORT`, `ALLOWED_ORIGINS`, `GO
 
 `lib/universityCohort.ts` `MIN_COHORT_SIZE = 10` (used by `routes/university.ts`): nothing shown to a university may describe fewer than 10 distinct students, and hidden remainders are suppressed too (complementary suppression in `partitionCells`). Do not add university endpoints, filters or exports that bypass it.
 - Campus mood trends: 12 complete weeks of daily check-ins (rating only), each week and each band 10+ students or hidden; averages rounded to 0.5, shares to 5%.
-- `?groupBy=yearOfStudy` or `?groupBy=faculty`, one dimension only (no cross filters). PREFER_NOT and null form one "not given" group. Group sizes, group weeks and group assessment figures each go through `partitionCells` across all groups. Groups get students and average only, never band shares (a groups x bands table can be differenced). Year and faculty are omitted from every user query by default (`lib/prisma.ts`); `dataExposure.test.ts` limits which files may name them.
-- Tests: `universityCohort.test.ts`, `universityMoodTrends.test.ts` (attacker-style property tests).
+- `?groupBy=yearOfStudy` is the only group view; any other value (faculty included) gets a 400. Faculty is stored for the student but never used in any university output: two partitions of the same students (year and faculty) can be subtracted to isolate groups of 1-9, so never add a second dimension or a cross filter. PREFER_NOT and null form one "not given" group. Group sizes, group weeks and group assessment figures each go through `partitionCells` across all groups. Groups get students and average only, never band shares (a groups x bands table can be differenced). Year and faculty are omitted from every user query by default (`lib/prisma.ts`); `dataExposure.test.ts` limits which files may name them.
+- Known limit: groups use the student's current year, so a student who changes year moves for past weeks too; comparing answers from before and after can shift a past week by one student (averages rounded to 0.5 blur this).
+- Tests: `universityCohort.test.ts`, `universityMoodTrends.test.ts` (attacker-style property tests, and a cross-dimension solver that checks no second dimension exists).
 
 ## Gotchas
 

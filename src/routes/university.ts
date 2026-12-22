@@ -17,17 +17,27 @@ import {
   type MoodWeek,
   moodWindow as moodWindowFor,
 } from '../lib/universityCohort';
-import { FACULTY, YEAR_OF_STUDY } from '../lib/studyDetails';
+import { YEAR_OF_STUDY } from '../lib/studyDetails';
 
 // The k=10 rule and its helpers live in lib/universityCohort.ts (MIN_COHORT_SIZE = 10,
 // rounding, daily cut-off, complementary suppression in partitionCells), so the campus view,
 // the mood trends and the group views all apply the same rules.
 const OTHER_LABEL = 'Other (grouped to protect privacy)';
 
-/** The one optional group dimension a university may choose (never two at once). */
+/**
+ * The only group dimension a university can see: year of study. Faculty is stored for the
+ * student but is never used in any university output. With two partitions of the same students
+ * (year and faculty), subtracting one view from the other isolates groups of 1-9, sometimes a
+ * single student, in weekly sums, counts, group sizes and quiz cells (#111 review). Suppression
+ * inside one partition cannot stop that, so a second dimension must never be added here.
+ * `universityMoodTrends.test.ts` checks that no second dimension exists.
+ *
+ * Known limit: a student who changes their year moves between groups for the past weeks too
+ * (groups use the current year), so comparing answers from before and after such a change can
+ * shift a past week of two groups by one student. Rounding (averages to 0.5) blurs this.
+ */
 const GROUP_DIMENSIONS = {
   yearOfStudy: [...YEAR_OF_STUDY],
-  faculty: [...FACULTY],
 } as const;
 type GroupDimension = keyof typeof GROUP_DIMENSIONS;
 /** PREFER_NOT and "not given" form one group, suppressed like any other. */
@@ -36,7 +46,7 @@ const NOT_GIVEN = 'NOT_GIVEN';
 function parseGroupBy(q: unknown): { ok: true; value: GroupDimension | null } | { ok: false } {
   if (q === undefined) return { ok: true, value: null };
   if (typeof q !== 'string') return { ok: false }; // repeated (?groupBy=a&groupBy=b) or nested
-  if (q === 'yearOfStudy' || q === 'faculty') return { ok: true, value: q };
+  if (q === 'yearOfStudy') return { ok: true, value: q };
   return { ok: false };
 }
 
@@ -70,10 +80,10 @@ router.get(
         return;
       }
 
-      // ?groupBy=yearOfStudy or ?groupBy=faculty: one dimension at a time, never both.
+      // ?groupBy=yearOfStudy is the only group view (see GROUP_DIMENSIONS).
       const groupByParsed = parseGroupBy(req.query.groupBy);
       if (!groupByParsed.ok) {
-        res.status(400).json({ error: 'groupBy must be yearOfStudy or faculty (one at a time)' });
+        res.status(400).json({ error: 'groupBy must be yearOfStudy' });
         return;
       }
       const groupBy = groupByParsed.value;
@@ -97,13 +107,13 @@ router.get(
       // Fetch all student users affiliated with this university (identity parameters)
       // The group field is selected only when a dimension is asked for (it is omitted from user
       // queries by default, lib/prisma.ts) and is used only to build groups of 10 or more below.
-      const affiliatedStudentIds: { id: string; yearOfStudy?: string | null; faculty?: string | null }[] = await prisma.user.findMany({
+      const affiliatedStudentIds: { id: string; yearOfStudy?: string | null }[] = await prisma.user.findMany({
         where: {
           universityId,
           role: 'STUDENT',
           createdAt: { lt: cutoff },
         },
-        select: groupBy === 'yearOfStudy' ? { id: true, yearOfStudy: true } : groupBy === 'faculty' ? { id: true, faculty: true } : { id: true },
+        select: groupBy === 'yearOfStudy' ? { id: true, yearOfStudy: true } : { id: true },
       });
 
       const studentIds = affiliatedStudentIds.map((u) => u.id);
