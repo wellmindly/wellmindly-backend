@@ -144,12 +144,46 @@ describe('TalkMindly reply push', () => {
     expect(await talkRows(author.id)).toHaveLength(1);
     expect(fcmSent).toHaveLength(1);
 
-    // 59 minutes later: still batched. 61 minutes later: a new push.
-    const replies = await prisma.talkReply.findMany({ where: { noteId: n1.id } });
-    const first = (await talkRows(author.id))[0].createdAt.getTime();
-    expect(await pushTalkReply(replies[0].id, new Date(first + TALK_REPLY_INTERVAL_MS - 60_000))).toBe('BATCHED');
-    expect(await pushTalkReply(replies[0].id, new Date(first + TALK_REPLY_INTERVAL_MS + 60_000))).toBe('SENT');
+  });
+
+  // The times below are fixed, not taken from the real clock. The dedupe key is the clock hour
+  // (talkReplyDedupeKey). If a test measures from a push made in the first minute of an hour,
+  // "59 minutes later" falls in that same hour, and the answer is DUPLICATE, not BATCHED. That
+  // made this test fail about once in 60 runs. Neither answer sends anything.
+  it('batches: 59 minutes after a push nothing is sent, 61 minutes after a new push goes out', async () => {
+    const author = await mkUser();
+    const other = await mkUser();
+    const note = await mkNote(author.id);
+    expect((await reply(other.auth, note.id)).status).toBe(201);
+    await settle();
+    // Start from a clean history so the daily cap (two a day) does not count the push above.
+    await prisma.notification.deleteMany({ where: { userId: author.id, type: 'talk_reply' } });
+    const replyId = (await prisma.talkReply.findFirstOrThrow({ where: { noteId: note.id } })).id;
+
+    // Half past the hour, two hours ahead: away from the quiet hours mkUser sets (4 to 6 hours ahead).
+    const t0 = (Math.floor(Date.now() / TALK_REPLY_INTERVAL_MS) + 2) * TALK_REPLY_INTERVAL_MS + 30 * 60_000;
+    expect(await pushTalkReply(replyId, new Date(t0))).toBe('SENT');
+    expect(await pushTalkReply(replyId, new Date(t0 + TALK_REPLY_INTERVAL_MS - 60_000))).toBe('BATCHED');
+    expect(await pushTalkReply(replyId, new Date(t0 + TALK_REPLY_INTERVAL_MS + 60_000))).toBe('SENT');
     expect(await talkRows(author.id)).toHaveLength(2);
+  });
+
+  it('a second attempt in the same clock hour is a DUPLICATE (the case behind the old flake); nothing is sent', async () => {
+    const author = await mkUser();
+    const other = await mkUser();
+    const note = await mkNote(author.id);
+    expect((await reply(other.auth, note.id)).status).toBe(201);
+    await settle();
+    await prisma.notification.deleteMany({ where: { userId: author.id, type: 'talk_reply' } });
+    const replyId = (await prisma.talkReply.findFirstOrThrow({ where: { noteId: note.id } })).id;
+    fcmSent = [];
+
+    // The first push lands 10 seconds into the hour; 59 minutes later is still the same hour.
+    const t0 = (Math.floor(Date.now() / TALK_REPLY_INTERVAL_MS) + 2) * TALK_REPLY_INTERVAL_MS + 10_000;
+    expect(await pushTalkReply(replyId, new Date(t0))).toBe('SENT');
+    expect(await pushTalkReply(replyId, new Date(t0 + TALK_REPLY_INTERVAL_MS - 60_000))).toBe('DUPLICATE');
+    expect(await talkRows(author.id)).toHaveLength(1);
+    expect(fcmSent).toHaveLength(1);
   });
 
   it('no push for replying to your own note', async () => {
