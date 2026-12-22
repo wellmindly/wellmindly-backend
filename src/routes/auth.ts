@@ -15,7 +15,8 @@ import { adoptAccountTimeZone, adoptableTimeZone } from '../services/accountTime
 import { authenticateJWT } from '../utils/jwt';
 import { isStudentEligible } from '../services/accessControl';
 import { verifyAppleIdentityToken } from '../lib/appleAuth';
-import { exchangeAppleAuthCode, revokeAppleToken } from '../lib/appleRevoke';
+import { exchangeAppleAuthCode, revokeAppleToken, missingAppleRevokeSettings, logAppleRevokeNotConfigured } from '../lib/appleRevoke';
+import { encryptAppleToken, decryptAppleToken } from '../lib/appleTokenCrypto';
 import { OtpStore, generateOtpCode } from '../lib/otpStore';
 import { clearInsightCacheForUser } from '../services/resultInsight';
 
@@ -249,13 +250,20 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
 
     // Keep a refresh token so Apple can be told to revoke it if the account is deleted.
     // Best-effort: a failure here never blocks sign-in.
+    // Stored only encrypted (APPLE_TOKEN_KEY); without the full configuration Apple is not called.
     if (authorizationCode && typeof authorizationCode === 'string') {
-      const refreshToken = await exchangeAppleAuthCode(authorizationCode, identity.sub);
-      if (refreshToken) {
-        try {
-          await prisma.user.update({ where: { id: user.id }, data: { appleRefreshToken: refreshToken } });
-        } catch (e: any) {
-          console.warn('Could not store Apple refresh token:', e?.message || e);
+      const missing = missingAppleRevokeSettings();
+      if (missing.length > 0) {
+        logAppleRevokeNotConfigured('no refresh token stored at Apple sign-in', missing);
+      } else {
+        const refreshToken = await exchangeAppleAuthCode(authorizationCode, identity.sub);
+        const sealed = refreshToken ? encryptAppleToken(refreshToken, user.id) : null;
+        if (sealed) {
+          try {
+            await prisma.user.update({ where: { id: user.id }, data: { appleRefreshToken: sealed } });
+          } catch (e: any) {
+            console.warn('Could not store Apple refresh token:', e?.code || e?.name || 'error');
+          }
         }
       }
     }
@@ -906,8 +914,18 @@ async function revokeStoredAppleToken(userId: string): Promise<void> {
       select: { appleId: true, appleRefreshToken: true },
     });
     if (appleUser?.appleId && appleUser.appleRefreshToken) {
-      const revoked = await revokeAppleToken(appleUser.appleRefreshToken);
-      if (!revoked) console.warn(`Apple token revocation did not succeed for user ${userId}`);
+      const missing = missingAppleRevokeSettings().filter((name) => name !== 'APPLE_TOKEN_KEY' || appleUser.appleRefreshToken!.startsWith('v1:'));
+      if (missing.length > 0) {
+        logAppleRevokeNotConfigured('a stored Apple token was not revoked at account deletion', missing);
+        return;
+      }
+      const token = decryptAppleToken(appleUser.appleRefreshToken, userId);
+      if (!token) {
+        console.warn(`Stored Apple token for user ${userId} could not be decrypted (APPLE_TOKEN_KEY changed?); not revoked`);
+        return;
+      }
+      const revoked = await revokeAppleToken(token);
+      if (!revoked) console.warn(`Apple rejected or did not answer the token revocation for user ${userId}`);
     }
   } catch (err: any) {
     console.warn(`Apple token lookup failed for user ${userId}:`, err?.code || err?.message || err);
