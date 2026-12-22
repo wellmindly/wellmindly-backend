@@ -1,4 +1,4 @@
-import { bandForAnswers } from './wellbeing';
+import { bandForAnswers, bandLabelForResult } from './wellbeing';
 
 /**
  * Server-side scoring for the Discover quizzes the student app offers.
@@ -62,12 +62,25 @@ export function storedMaxScore(quiz: { title: string; maxScore: number }): numbe
 }
 
 /**
- * The band a university sees for one Emotional check-in result. This check-in is higher-is-better
- * (30 = feeling steady), unlike the wellbeing bands, where a higher share is heavier, so it takes
- * the same label the student was shown (emotionalLabelFor). Null for any other quiz.
+ * The severity band a university sees for one result, or null when the quiz has no severity
+ * scale with a known direction (such results are counted, never banded). Only the two check-ins
+ * qualify:
+ *  - Wellbeing check-in (and its older title "PHQ-9 Screening"): higher is heavier, banded as
+ *    before by bandLabelForResult (the 0-15 bands, or the share of the row's maximum for an older
+ *    row on another scale).
+ *  - Emotional check-in: higher is better (30 = feeling steady), so it takes the label the student
+ *    was shown (emotionalLabelFor).
+ * Left out on purpose: the five self-reflection quizzes the server scores 100 or a mood tone
+ * (Mood snapshot, Signature strengths, Personality profile, What matters most, Strength & shadow),
+ * the older seed-only quizzes (Mental load, Headspace, Your circle, Running on empty: agree-scales
+ * where higher is better, with no bands; Your season: this-or-that, no direction) and any title
+ * this module does not know.
  */
-export function emotionalBandForResult(quiz: { title: string }, overallScore: number): string | null {
-  return knownQuizForTitle(quiz.title)?.kind === 'emotional' ? emotionalLabelFor(overallScore) : null;
+export function severityBandForResult(quiz: { title: string; category: string; maxScore: number }, overallScore: number): string | null {
+  const kind = knownQuizForTitle(quiz.title)?.kind;
+  if (kind === 'emotional') return emotionalLabelFor(overallScore);
+  if (kind === 'wellbeing') return bandLabelForResult(quiz, overallScore);
+  return null;
 }
 
 /* ------------------------------------------------------------ definitions */

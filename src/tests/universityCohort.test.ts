@@ -12,6 +12,7 @@ vi.mock('../lib/prisma', () => ({ default: db }));
 
 import app from '../app';
 import { signToken } from '../lib/jwt';
+import { severityBandForResult } from '../lib/quizScoring';
 
 const token = signToken({ sub: 'u-1', email: 'u@example.test', role: 'UNIVERSITY', universityId: 'uni-1' });
 const get = () => request(app).get('/api/university/metrics').set('Authorization', `Bearer ${token}`);
@@ -24,10 +25,11 @@ type R = { student: number; score: number; day?: string; at?: string; quizId?: s
 const before = (where: any, field: string, value: Date) => !where?.[field]?.lt || value < where[field].lt;
 
 /**
- * The k=10 tests below use a quiz with no scoring-code scale, so the row's maximum (35) and
- * the wellbeing percent bands apply. The Emotional check-in has its own tests further down.
+ * The k=10 tests below use an older wellbeing row ("PHQ-9 Screening", higher is heavier) on a
+ * 35 scale, so the row's maximum and the wellbeing percent bands apply. The Emotional check-in
+ * and the quizzes that are never banded have their own tests further down.
  */
-const PLAIN_QUIZ: Q = { title: 'Practice quiz', category: 'Wellbeing', maxScore: 35 };
+const PLAIN_QUIZ: Q = { title: 'PHQ-9 Screening', category: 'Clinical', maxScore: 35 };
 
 function mockData(students: number, rows: R[], newStudentsAt: Record<number, string> = {}, quiz: Q = PLAIN_QUIZ) {
   db.university.findUnique.mockResolvedValue({ id: 'uni-1', name: 'Test U', domain: 'u.test', verified: true });
@@ -383,9 +385,11 @@ describe('university bands: suppression per quiz (review of #97)', () => {
     let listedRemainders = 0;
     for (const q of body.quizMetrics) {
       if (d.length === 0) break;
-      const remainder = q.totalSubmissions - quizLabels[q.quizId].reduce((sum, l) => sum + band(l), 0);
+      const labels = quizLabels[q.quizId];
+      const remainder = q.totalSubmissions - labels.reduce((sum, l) => sum + band(l), 0);
       out.push(remainder);
-      listedRemainders += remainder;
+      // An unbanded quiz is not in the table, so it adds nothing to "Other".
+      if (labels.length > 0) listedRemainders += remainder;
     }
     const listedTotal = body.quizMetrics.reduce((sum: number, q: any) => sum + q.totalSubmissions, 0);
     out.push(body.totalSubmissions - listedTotal); // the omitted quizzes
@@ -416,14 +420,14 @@ describe('university bands: suppression per quiz (review of #97)', () => {
     expect(b.quizMetrics.map((q: any) => [q.quizId, q.totalSubmissions])).toEqual([['emo', 50], ['wb', 15]]);
   });
 
-  it('a quiz left out of quizMetrics has all its bands in "Other"', async () => {
+  it('a quiz left out of quizMetrics is left out of the band table', async () => {
     // Emotional 20, Wellbeing 12, Mental load 9. Mental load is too small to list, so the
-    // smallest listed quiz (Wellbeing) is left out with it; neither shows a band of its own.
+    // smallest listed quiz (Wellbeing) is left out with it. The omitted group mixes a banded
+    // and an unbanded quiz, so its banded part (12 here, but it could be 5) is not shown at all.
     mockData(100, scenario([[EMOTIONAL, 'emo', 28, 20], [WELLBEING, 'wb', 2, 12], [{ title: 'Mental load', category: 'Mind & mood', maxScore: 20 }, 'ml', 19, 9]]));
     const b = (await get()).body;
     expect(b.quizMetrics.map((q: any) => q.quizId)).toEqual(['emo']);
-    const shown = Object.fromEntries(b.classificationDistribution.map((x: any) => [x.label, x.count]));
-    expect(shown).toEqual({ 'Feeling steady': 20, [OTHER]: 20 });
+    expect(b.classificationDistribution).toEqual([{ label: 'Feeling steady', count: 20, percentage: 100 }]);
   });
 
   it('property: for every quiz, total minus shown bands is 0 or at least 10', async () => {
@@ -434,17 +438,104 @@ describe('university bands: suppression per quiz (review of #97)', () => {
     const sizes = [0, 5, 5, 10, 15, 20];
     const emoScores = [28, 20, 15, 8];
     const wbScores = [2, 6, 10, 14];
-    for (let run = 0; run < 150; run++) {
+    // B-97: unbanded quizzes (scored 100 against a seed maximum of 60, an older agree-scale)
+    // sit next to the check-ins, listed or left out, and must never reach the band table.
+    const STRENGTHS: Q = { title: 'Signature strengths', category: 'Strengths', maxScore: 60 };
+    const MENTAL_LOAD: Q = { title: 'Mental load', category: 'Mind & mood', maxScore: 20 };
+    for (let run = 0; run < 300; run++) {
       const groups: [Q, string, number, number][] = [];
       for (const sc of emoScores) groups.push([EMOTIONAL, 'emo', sc, sizes[Math.floor(rand() * sizes.length)]]);
       for (const sc of wbScores) groups.push([WELLBEING, 'wb', sc, sizes[Math.floor(rand() * sizes.length)]]);
+      groups.push([STRENGTHS, 'str', 100, sizes[Math.floor(rand() * sizes.length)]]);
+      groups.push([MENTAL_LOAD, 'ml', 20, sizes[Math.floor(rand() * sizes.length)]]);
       const rows = scenario(groups);
       mockData(rows.length + 20, rows);
       const b = (await get()).body;
       if (b.suppressed) continue;
-      for (const n of derivable(b, { emo: EMOTIONAL_LABELS, wb: WELLBEING_LABELS })) {
-        expect(safe(n), `run ${run}: ${JSON.stringify(groups.map((g) => [g[1], g[2], g[3]]))} gives ${n}`).toBe(true);
+      const what = `run ${run}: ${JSON.stringify(groups.map((g) => [g[1], g[2], g[3]]))}`;
+      for (const n of derivable(b, { emo: EMOTIONAL_LABELS, wb: WELLBEING_LABELS, str: [], ml: [] })) {
+        expect(safe(n), `${what} gives ${n}`).toBe(true);
       }
+      // Only the check-ins are banded: the table adds up to the listed check-ins' totals.
+      const tableTotal = b.classificationDistribution.reduce((sum: number, x: any) => sum + x.count, 0);
+      const listedCheckins = b.quizMetrics.filter((q: any) => q.quizId === 'emo' || q.quizId === 'wb');
+      if (b.classificationDistribution.length > 0) {
+        expect(tableTotal, what).toBe(listedCheckins.reduce((sum: number, q: any) => sum + q.totalSubmissions, 0));
+      }
+      // Wellbeing is the only source of the heaviest band (strengths at 100/60 used to land there).
+      const heavy = b.classificationDistribution.find((x: any) => x.label === 'A heavy couple of weeks');
+      if (heavy) expect(groups.find((g) => g[1] === 'wb' && g[2] === 14)![3], what).toBeGreaterThanOrEqual(heavy.count);
     }
+  });
+});
+
+describe('university bands: only severity instruments (B-97)', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const WELLBEING: Q = { title: 'Wellbeing check-in', category: 'Self-check', maxScore: 15 };
+  // The seed's rows, with the seed's maximums.
+  const SEED: Record<string, Q> = {
+    mood: { title: 'Mood snapshot', category: 'Quick', maxScore: 88 },
+    strengths: { title: 'Signature strengths', category: 'Strengths', maxScore: 60 },
+    bigfive: { title: 'Personality profile', category: 'Identity', maxScore: 50 },
+    values: { title: 'What matters most', category: 'Values', maxScore: 8 },
+    type: { title: 'Strength & shadow', category: 'Insight', maxScore: 40 },
+    load: { title: 'Mental load', category: 'Mind & mood', maxScore: 20 },
+    headspace: { title: 'Headspace', category: 'Mind & mood', maxScore: 25 },
+    circle: { title: 'Your circle', category: 'Wellbeing', maxScore: 25 },
+    empty: { title: 'Running on empty', category: 'Wellbeing', maxScore: 25 },
+    season: { title: 'Your season', category: 'Reflective', maxScore: 4 },
+  };
+
+  it('decides per seed quiz: only the two check-ins (and the older PHQ-9 title) have a band', () => {
+    expect(severityBandForResult({ title: 'Wellbeing check-in', category: 'Self-check', maxScore: 15 }, 14)).toBe('A heavy couple of weeks');
+    expect(severityBandForResult({ title: 'PHQ-9 Screening', category: 'Clinical', maxScore: 27 }, 3)).toBe('A steady couple of weeks');
+    expect(severityBandForResult({ title: 'Emotional check-in', category: 'Wellbeing', maxScore: 35 }, 28)).toBe('Feeling steady');
+    for (const q of Object.values(SEED)) expect(severityBandForResult(q, q.maxScore), q.title).toBeNull();
+    // A title the scoring code does not know is not banded either, whatever its category says.
+    expect(severityBandForResult({ title: 'Stress screen', category: 'Clinical', maxScore: 20 }, 20)).toBeNull();
+  });
+
+  it("the five quizzes scored 100 no longer fill the heaviest band, but still count", async () => {
+    // 12 students with a light wellbeing check-in, and 15 students per self-reflection quiz,
+    // each scored 100 against the seed maximum (100/60 used to read as "A heavy couple of weeks").
+    const rows: R[] = [];
+    let student = 0;
+    for (let i = 0; i < 12; i++) rows.push({ student: student++, score: 2, quizId: 'wb', quiz: WELLBEING });
+    for (const key of ['mood', 'strengths', 'bigfive', 'values', 'type']) {
+      for (let i = 0; i < 15; i++) rows.push({ student: student++, score: key === 'mood' ? 88 : 100, quizId: key, quiz: SEED[key] });
+    }
+    mockData(student + 10, rows);
+    const b = (await get()).body;
+    expect(b.classificationDistribution).toEqual([{ label: 'A steady couple of weeks', count: 10, percentage: 100 }]);
+    // Participation and the per-quiz list still include them.
+    expect(b.participatingStudents).toBe(85); // 87
+    expect(b.totalSubmissions).toBe(85);
+    expect(b.quizMetrics.map((q: any) => q.quizId).sort()).toEqual(['bigfive', 'mood', 'strengths', 'type', 'values', 'wb']);
+  });
+
+  it('the older agree-scales are not banded the wrong way round', async () => {
+    // 20/20 on Mental load means "my workload feels comfortable"; it used to read as the heaviest band.
+    const rows: R[] = [];
+    for (let i = 0; i < 12; i++) rows.push({ student: i, score: 20, quizId: 'load', quiz: SEED.load });
+    for (let i = 12; i < 24; i++) rows.push({ student: i, score: 25, quizId: 'circle', quiz: SEED.circle });
+    mockData(40, rows);
+    const b = (await get()).body;
+    expect(b.suppressed).toBe(false);
+    expect(b.classificationDistribution).toEqual([]);
+    expect(b.quizMetrics).toHaveLength(2);
+  });
+
+  it('k=10 still holds for the check-ins next to unbanded quizzes', async () => {
+    // 12 light wellbeing + 5 heavy: the 5 must not be shown or derivable from the wellbeing total.
+    const rows: R[] = [];
+    let student = 0;
+    for (let i = 0; i < 12; i++) rows.push({ student: student++, score: 2, quizId: 'wb', quiz: WELLBEING });
+    for (let i = 0; i < 5; i++) rows.push({ student: student++, score: 14, quizId: 'wb', quiz: WELLBEING });
+    for (let i = 0; i < 20; i++) rows.push({ student: student++, score: 100, quizId: 'strengths', quiz: SEED.strengths });
+    mockData(60, rows);
+    const b = (await get()).body;
+    // 5 heavy is under 10, so the 12 light are folded in and the lone "Other" is dropped.
+    expect(b.classificationDistribution).toEqual([]);
+    expect(b.quizMetrics.find((q: any) => q.quizId === 'wb').totalSubmissions).toBe(15); // 17
   });
 });
