@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 
-// Real database. Optional year of study and faculty: the student sets and clears them, sees them
-// on their own profile, and no admin, counselor or university response shows them per student.
+// Real database. Optional year of study: the student sets and clears it, sees it on their own
+// profile, and no admin, counselor or university response shows it per student. Faculty is no
+// longer collected (privacy policy 2026-12-23): refused, never stored or returned.
 
 import prisma from '../lib/prisma';
 import app from '../app';
@@ -65,28 +66,34 @@ const patch = (body: unknown, t = tok.student) =>
 const stored = () => prisma.user.findUnique({ where: { id: ids.student }, select: { yearOfStudy: true, faculty: true } });
 
 describe('PATCH /api/students/me/study-details', () => {
-  it('sets each field on its own, and null clears it', async () => {
+  it('sets year of study, null clears it, and answers with year of study only', async () => {
     let res = await patch({ yearOfStudy: 'SECOND' });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ yearOfStudy: 'SECOND', faculty: null });
-    res = await patch({ faculty: 'LAW' });
-    expect(res.body).toEqual({ yearOfStudy: 'SECOND', faculty: 'LAW' });
+    expect(res.body).toEqual({ yearOfStudy: 'SECOND' });
     res = await patch({ yearOfStudy: null });
-    expect(res.body).toEqual({ yearOfStudy: null, faculty: 'LAW' });
-    res = await patch({ yearOfStudy: 'PREFER_NOT', faculty: 'PREFER_NOT' });
-    expect(res.body).toEqual({ yearOfStudy: 'PREFER_NOT', faculty: 'PREFER_NOT' });
-    expect(await stored()).toEqual({ yearOfStudy: 'PREFER_NOT', faculty: 'PREFER_NOT' });
+    expect(res.body).toEqual({ yearOfStudy: null });
+    res = await patch({ yearOfStudy: 'PREFER_NOT' });
+    expect(res.body).toEqual({ yearOfStudy: 'PREFER_NOT' });
+    expect(await stored()).toEqual({ yearOfStudy: 'PREFER_NOT', faculty: null });
+  });
+
+  it('faculty is no longer collected: refused as an unknown key, never stored', async () => {
+    for (const body of [{ faculty: 'LAW' }, { faculty: null }, { yearOfStudy: 'FIRST', faculty: 'LAW' }]) {
+      const res = await patch(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await stored())?.faculty).toBeNull();
   });
 
   it('rejects unknown values, unknown fields and an empty body, changing nothing', async () => {
-    await patch({ yearOfStudy: 'THIRD', faculty: 'SCIENCES' });
+    await patch({ yearOfStudy: 'THIRD' });
     const bad = [{ yearOfStudy: 'FIFTH' }, { faculty: 'law' }, { yearOfStudy: 3 }, { faculty: '' }, {}, { yearOfStudy: 'FIRST', role: 'ADMIN' }, []];
     for (const body of bad) {
       const res = await patch(body);
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect(res.body.error).toBe('Choose one of the listed options, or clear the answer.');
     }
-    expect(await stored()).toEqual({ yearOfStudy: 'THIRD', faculty: 'SCIENCES' });
+    expect(await stored()).toEqual({ yearOfStudy: 'THIRD', faculty: null });
   });
 
   it('is for students only', async () => {
@@ -94,24 +101,30 @@ describe('PATCH /api/students/me/study-details', () => {
     expect((await request(app).patch('/api/students/me/study-details').send({ yearOfStudy: 'FIRST' })).status).toBe(401);
   });
 
-  it('the database refuses a value outside the list too', async () => {
+  it('the database refuses a value outside the list too (the old column keeps its check until dropped)', async () => {
     await expect(prisma.user.update({ where: { id: ids.other }, data: { yearOfStudy: 'FIFTH' } })).rejects.toThrow();
     await expect(prisma.user.update({ where: { id: ids.other }, data: { faculty: 'ASTROLOGY' } })).rejects.toThrow();
   });
 });
 
 describe('GET /api/auth/me', () => {
-  it("shows the student's own study details", async () => {
-    await patch({ yearOfStudy: 'POSTGRADUATE', faculty: 'HEALTH_MEDICINE' });
+  it("shows the student's own year of study, and never faculty", async () => {
+    await patch({ yearOfStudy: 'POSTGRADUATE' });
+    // A value left in the old column from before 2026-12-23 is still not returned.
+    await prisma.user.update({ where: { id: ids.student }, data: { faculty: 'HEALTH_MEDICINE' } });
     const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${tok.student}`);
     expect(res.status).toBe(200);
-    expect(res.body.user).toMatchObject({ yearOfStudy: 'POSTGRADUATE', faculty: 'HEALTH_MEDICINE' });
+    expect(res.body.user).toMatchObject({ yearOfStudy: 'POSTGRADUATE' });
+    expect(res.body.user).not.toHaveProperty('faculty');
+    expect(JSON.stringify(res.body)).not.toContain('HEALTH_MEDICINE');
+    await prisma.user.update({ where: { id: ids.student }, data: { faculty: null } });
   });
 
   it('a student who has not answered gets nulls; other roles get no such fields', async () => {
     const other = signToken({ sub: ids.other, email: `${tag}-other@example.test`, role: 'STUDENT', universityId: null } as any);
     const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${other}`);
-    expect(res.body.user).toMatchObject({ yearOfStudy: null, faculty: null });
+    expect(res.body.user).toMatchObject({ yearOfStudy: null });
+    expect(res.body.user).not.toHaveProperty('faculty');
     const uni = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${tok.uni}`);
     expect(uni.status).toBe(200);
     expect(uni.body.user).not.toHaveProperty('yearOfStudy');
@@ -121,7 +134,9 @@ describe('GET /api/auth/me', () => {
 
 describe('never shown per student to admins, counselors or universities', () => {
   beforeAll(async () => {
-    await patch({ yearOfStudy: 'POSTGRADUATE', faculty: 'HEALTH_MEDICINE' });
+    await patch({ yearOfStudy: 'POSTGRADUATE' });
+    // A value left in the old column (written directly, as before 2026-12-23) must not leak either.
+    await prisma.user.update({ where: { id: ids.student }, data: { faculty: 'HEALTH_MEDICINE' } });
   });
 
   const leaks = (body: unknown) => {

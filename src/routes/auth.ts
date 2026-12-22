@@ -731,9 +731,9 @@ router.get('/me', authenticateJWT, async (req: Request, res: Response) => {
           ...(email ? [{ email }] : []),
         ],
       },
-      // Study details are omitted by default (lib/prisma.ts); this is the student's own profile.
+      // Year of study is omitted by default (lib/prisma.ts); this is the student's own profile.
       include: { university: true },
-      omit: { yearOfStudy: false, faculty: false },
+      omit: { yearOfStudy: false },
     });
 
     if (!user) {
@@ -757,8 +757,8 @@ router.get('/me', authenticateJWT, async (req: Request, res: Response) => {
         universityId: user.universityId,
         universityDomain: user.university?.domain ?? eligibility.domain ?? null,
         universityVerified: isVerified,
-        // The student's own optional details (null = not given). Students only.
-        ...(user.role === 'STUDENT' ? { yearOfStudy: user.yearOfStudy ?? null, faculty: user.faculty ?? null } : {}),
+        // The student's own optional year of study (null = not given). Students only.
+        ...(user.role === 'STUDENT' ? { yearOfStudy: user.yearOfStudy ?? null } : {}),
       },
       eligibility,
     });

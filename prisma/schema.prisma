@@ -78,6 +78,8 @@ model User {
   /// checks them too). Omitted from every query by default (src/lib/prisma.ts): only the
   /// student's own routes select them, and universities see them only as k=10 groups.
   yearOfStudy       String?
+  /// No longer collected (privacy policy 2026-12-23): never written or returned. BACKLOG: drop
+  /// this column (and its CHECK constraint) in a migration, after an owner snapshot.
   faculty           String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
