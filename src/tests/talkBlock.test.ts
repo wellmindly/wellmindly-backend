@@ -175,4 +175,23 @@ describe('blocking the author of a post', () => {
       await prisma.user.delete({ where: { id: counselor.id } });
     }
   });
+
+  it('is only for students: admins and super admins cannot create, list or remove blocks', async () => {
+    const sup = await prisma.user.create({ data: { email: `${tag}-sa@example.test`, firstName: 'S', lastName: 'A', role: 'SUPER_ADMIN' } });
+    try {
+      const supAuth = { Authorization: `Bearer ${signToken({ sub: sup.id, email: sup.email, role: 'SUPER_ADMIN', universityId: null } as any)}` };
+      const bNote = await note(users.b.id, 'Admin Target');
+      const own = await block(users.a, { noteId: bNote.id });
+      expect([200, 201]).toContain(own.status);
+      for (const auth of [users.admin.auth, supAuth]) {
+        expect((await request(app).post('/api/talk/blocks').set(auth).send({ noteId: bNote.id })).status).toBe(403);
+        expect((await request(app).get('/api/talk/blocks').set(auth)).status).toBe(403);
+        expect((await request(app).delete(`/api/talk/blocks/${own.body.block.id}`).set(auth)).status).toBe(403);
+      }
+      expect(await prisma.talkBlock.count({ where: { blockerId: { in: [users.admin.id, sup.id] } } })).toBe(0);
+      expect(await prisma.talkBlock.count({ where: { id: own.body.block.id } })).toBe(1);
+    } finally {
+      await prisma.user.delete({ where: { id: sup.id } });
+    }
+  });
 });

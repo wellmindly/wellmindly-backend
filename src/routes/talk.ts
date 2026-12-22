@@ -1096,7 +1096,7 @@ const blockView = (b: { id: string; nickname: string; avatar: string | null; cre
 });
 
 // POST /blocks - Block the author of a note or reply. Body: { noteId } or { replyId }.
-router.post('/blocks', async (req: Request, res: Response) => {
+router.post('/blocks', authorizeRoles('STUDENT'), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.sub;
     if (!userId) {
@@ -1167,7 +1167,7 @@ router.post('/blocks', async (req: Request, res: Response) => {
 });
 
 // GET /blocks - The student's own blocks, newest first.
-router.get('/blocks', async (req: Request, res: Response) => {
+router.get('/blocks', authorizeRoles('STUDENT'), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.sub;
     if (!userId) {
@@ -1187,7 +1187,7 @@ router.get('/blocks', async (req: Request, res: Response) => {
 });
 
 // DELETE /blocks/:blockId - Unblock. Idempotent: an unknown or someone else's id changes nothing.
-router.delete('/blocks/:blockId', async (req: Request, res: Response) => {
+router.delete('/blocks/:blockId', authorizeRoles('STUDENT'), async (req: Request, res: Response) => {
   try {
     const userId = req.user?.sub;
     if (!userId) {
