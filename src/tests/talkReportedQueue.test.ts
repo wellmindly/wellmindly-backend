@@ -74,7 +74,26 @@ function withoutLiveIds(where: unknown): unknown {
   }
   return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, withoutLiveIds(v)]));
 }
+/** The live id list in a filter (the `{ id: { in: [...] } }` clause), or [] when there is none. */
+function liveIds(where: unknown): string[] {
+  if (Array.isArray(where)) return where.flatMap(liveIds);
+  if (!where || typeof where !== 'object') return [];
+  const o = where as Record<string, unknown>;
+  const id = o.id as { in?: unknown } | undefined;
+  if (Object.keys(o).length === 1 && id && typeof id === 'object' && Array.isArray(id.in)) return id.in as string[];
+  return Object.values(o).flatMap(liveIds);
+}
 async function expectCounterMatchesQueue(between?: () => Promise<unknown>) {
+  // The placeholder alone would no longer check the id lists themselves (review of #105: a
+  // counter that ignored unreviewed rejected posts still passed). So make one unreviewed
+  // rejected note and reply of our own before the counter call: nobody else reviews them, so
+  // both routes must list them, whatever other files do meanwhile.
+  const rejectedNote = await prisma.talkNote.create({
+    data: { roomId, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content: 'rejected, not reviewed yet', status: 'REJECTED' },
+  });
+  const rejectedReply = await prisma.talkReply.create({
+    data: { noteId: rejectedNote.id, userId: authorId, nickname: 'QA Tiger', avatar: 'panda', content: 'rejected reply, not reviewed yet', status: 'REJECTED' },
+  });
   const noteCount = vi.spyOn(prisma.talkNote, 'count');
   const replyCount = vi.spyOn(prisma.talkReply, 'count');
   const noteFind = vi.spyOn(prisma.talkNote, 'findMany');
@@ -95,6 +114,14 @@ async function expectCounterMatchesQueue(between?: () => Promise<unknown>) {
     expect(listed(replyFind)).toHaveLength(1);
     expect(counted(noteCount)).toContainEqual(listed(noteFind)[0]);
     expect(counted(replyCount)).toContainEqual(listed(replyFind)[0]);
+    // And the live lists: our own rejected posts are in the counter's filter and the queue's.
+    const rawWheres = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((c) => (c[0] as { where?: unknown } | undefined)?.where).filter(Boolean);
+    const queueWhere = (spy: { mock: { calls: unknown[][] } }) =>
+      rawWheres(spy).filter((w) => (w as { OR?: unknown }).OR);
+    expect(queueWhere(noteCount).flatMap(liveIds), 'counter: unreviewed rejected notes').toContain(rejectedNote.id);
+    expect(queueWhere(noteFind).flatMap(liveIds), 'queue: unreviewed rejected notes').toContain(rejectedNote.id);
+    expect(queueWhere(replyCount).flatMap(liveIds), 'counter: unreviewed rejected replies').toContain(rejectedReply.id);
+    expect(queueWhere(replyFind).flatMap(liveIds), 'queue: unreviewed rejected replies').toContain(rejectedReply.id);
   } finally {
     noteCount.mockRestore();
     replyCount.mockRestore();
