@@ -4,6 +4,7 @@ import { fileHotlines } from '../lib/hotlines';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { listConsents } from '../lib/consent';
 import { POLICY_VERSIONS } from '../lib/policyVersions';
+import { studyDetailsPatch, STUDY_DETAILS_SELECT } from '../lib/studyDetails';
 import { parseStoredClassification } from '../utils/ai';
 import { resolveTimeZone, localDateKey, localDayBounds } from '../lib/localDay';
 const router = Router();
@@ -12,7 +13,7 @@ const router = Router();
  * GET /api/students/me/consents
  *
  * Which versions of the Terms of Service and Privacy Policy the student accepted, how
- * (signup / google / apple) and when, newest first, plus the current versions.
+ * (signup / signin / google / apple) and when, newest first, plus the current versions.
  */
 router.get(
   '/me/consents',
@@ -33,6 +34,41 @@ router.get(
     } catch (err: any) {
       console.error('Error fetching consents:', err?.code || err?.name || 'error');
       res.status(500).json({ error: 'Could not load your consent history.' });
+    }
+  }
+);
+
+/**
+ * PATCH /api/students/me/study-details  { yearOfStudy?, faculty? }
+ *
+ * The student's optional year of study and faculty. Each field is optional; null clears it.
+ * Answers { yearOfStudy, faculty }. Universities only ever see these as groups of 10 or more
+ * students (routes/university.ts); no admin or university response shows them per student.
+ */
+router.patch(
+  '/me/study-details',
+  authenticateJWT,
+  authorizeRoles('STUDENT'),
+  async (req: Request, res: Response) => {
+    const userId = req.user?.sub;
+    if (!userId) {
+      res.status(401).json({ error: 'User ID missing from token' });
+      return;
+    }
+    const parsed = studyDetailsPatch.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Choose one of the listed options, or clear the answer.' });
+      return;
+    }
+    try {
+      const data: { yearOfStudy?: string | null; faculty?: string | null } = {};
+      if (parsed.data.yearOfStudy !== undefined) data.yearOfStudy = parsed.data.yearOfStudy;
+      if (parsed.data.faculty !== undefined) data.faculty = parsed.data.faculty;
+      const updated = await prisma.user.update({ where: { id: userId }, data, select: STUDY_DETAILS_SELECT });
+      res.json(updated);
+    } catch (err: any) {
+      console.error('Error saving study details:', err?.code || err?.name || 'error');
+      res.status(500).json({ error: 'Could not save your answer. Please try again.' });
     }
   }
 );
