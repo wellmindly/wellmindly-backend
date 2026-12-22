@@ -60,6 +60,8 @@ model User {
   talkReplies       TalkReply[]
   talkReactions     TalkReaction[]
   talkReports       TalkReport[]
+  talkBlocksMade    TalkBlock[] @relation("TalkBlocker")
+  talkBlockedBy     TalkBlock[] @relation("TalkBlocked")
   talkNickname      String?   @unique
   talkAvatar        String?
   talkBio           String?   @db.Text
@@ -355,6 +357,22 @@ model TalkReport {
   @@index([createdAt])
   @@index([noteId])
   @@index([replyId])
+}
+
+/// A student hiding another student's TalkMindly posts from themselves (Apple 1.2, Play UGC).
+/// Clients never see user ids: a block is made from a note or reply, and listed with the
+/// nickname and avatar that post showed (already public in the feed).
+model TalkBlock {
+  id        String   @id @default(uuid())
+  blockerId String
+  blocker   User     @relation("TalkBlocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("TalkBlocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  nickname  String
+  avatar    String?
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
 }
 
 model CounselorProfile {
