@@ -42,10 +42,21 @@ name. Set these only in the terminal you are using, never in a committed `.env`:
   (confirm on the laptop).
 - `PSQL_URL` for **psql** (libpq rejects the `sslaccept` parameter):
   `postgresql://postgres:<password>@localhost:5433/wellmindly?sslmode=require`.
-- Scripts that import `src/lib/prisma.ts` (`npx ts-node scripts/...`) use
-  node-postgres, which turns SSL **off** for `localhost` / `127.0.0.1` URLs, and
-  the database refuses that. Use the hosts-file alias from the infra runbook
-  instead of `localhost` (confirm on the laptop). None of the steps below need it.
+- `scripts/clear-talkmindly.ts` and `scripts/reset-uni-pass.ts` build their own
+  node-postgres client with SSL always on, so `localhost:5433` works for them.
+- Code importing `src/lib/prisma.ts` (`scripts/audit-and-deduplicate.ts`,
+  `scripts/restore-and-classify-subscribers.ts`, `prisma/seed-hotlines.ts`) turns
+  SSL **off** for `localhost` / `127.0.0.1` URLs, and the database refuses that.
+  Only for those, use the hosts-file alias `prod-db-tunnel` from the infra
+  runbook instead of `localhost` (confirm on the laptop). None of the steps
+  below need it.
+
+> **Through the tunnel, never run `prisma migrate dev`, `prisma migrate reset`,
+> `prisma db push` or `prisma db seed`. They treat localhost as a local database.
+> Close the terminal when done.** The seed (`prisma/seed.ts`) is never run
+> against production. `src/lib/seedGuard.ts` and `prisma.config.ts` refuse these
+> commands and the seed on port 5433 and on `prod-db-tunnel` (#113), but do not
+> rely on it.
 
 ## One-time baseline (owner, from the laptop)
 
