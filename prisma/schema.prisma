@@ -387,7 +387,7 @@ model ConsentRecord {
   /// 'terms' | 'privacy' | 'university_staff_notice'
   document   String
   version    String
-  /// How it was accepted: 'signup' | 'google' | 'apple' | 'portal'
+  /// How it was accepted: 'signup' | 'signin' (email and password) | 'google' | 'apple' | 'portal'
   source     String
   acceptedAt DateTime @default(now())
 

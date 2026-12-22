@@ -566,6 +566,9 @@ router.post('/login', async (req: Request, res: Response) => {
     // Optional device zone: fills in a student account still on the UTC default, for email times.
     // Students only: counselors and staff choose their zone, and "UTC" can be a deliberate choice.
     if (user.role === 'STUDENT') await adoptAccountTimeZone(user.id, user.timezone, req.body.timezone);
+    // The student sign-in screen says "By continuing, you agree…". Students only: the university
+    // and admin portals also sign in here but do not show the student Terms. Best-effort.
+    if (user.role === 'STUDENT') await recordConsent(user.id, SIGN_IN_DOCUMENTS, 'signin');
 
     const token = signToken({
       sub: user.id,

@@ -1,7 +1,7 @@
 import prisma from './prisma';
 import { POLICY_VERSIONS, type ConsentDocument } from './policyVersions';
 
-export type ConsentSource = 'signup' | 'google' | 'apple' | 'portal';
+export type ConsentSource = 'signup' | 'signin' | 'google' | 'apple' | 'portal';
 
 /**
  * Records that a user accepted the current version of each document. Idempotent: a version

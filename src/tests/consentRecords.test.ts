@@ -86,6 +86,30 @@ describe('Terms and Privacy consent at sign-up and sign-in', () => {
     warn.mockRestore();
   });
 
+  it('email and password sign-in records consent for students only', async () => {
+    const bcrypt = require('bcrypt');
+    const passwordHash = await bcrypt.hash('QaConsent!2026', 4);
+    const stu = await prisma.user.create({ data: { email: email('signin'), firstName: 'Sig', lastName: 'In', role: 'STUDENT', passwordHash } });
+    const uni = await prisma.user.create({ data: { email: email('signin-uni'), firstName: 'Uni', lastName: 'Staff', role: 'UNIVERSITY', passwordHash } });
+    const res = await request(app).post('/api/auth/login').send({ email: stu.email, password: 'QaConsent!2026' });
+    expect(res.status).toBe(200);
+    expect(await rowsFor(stu.id)).toEqual([
+      { document: 'privacy', version: POLICY_VERSIONS.privacy, source: 'signin' },
+      { document: 'terms', version: POLICY_VERSIONS.terms, source: 'signin' },
+    ]);
+    // A second sign-in keeps one row per version.
+    expect((await request(app).post('/api/auth/login').send({ email: stu.email, password: 'QaConsent!2026' })).status).toBe(200);
+    expect(await rowsFor(stu.id)).toHaveLength(2);
+    // The university portal signs in here too, without the student Terms on screen.
+    const uniRes = await request(app).post('/api/auth/login').send({ email: uni.email, password: 'QaConsent!2026', role: 'UNIVERSITY' });
+    expect(uniRes.status).toBe(200);
+    expect(await rowsFor(uni.id)).toEqual([]);
+    // A wrong password records nothing.
+    const other = await prisma.user.create({ data: { email: email('signin-wrong'), firstName: 'W', lastName: 'Rong', role: 'STUDENT', passwordHash } });
+    expect((await request(app).post('/api/auth/login').send({ email: other.email, password: 'wrong-password-1' })).status).toBe(401);
+    expect(await rowsFor(other.id)).toEqual([]);
+  });
+
   it('Google sign-in records consent once per version, however often the student signs in', async () => {
     google.email = email('google');
     const first = await request(app).post('/api/auth/google/callback').send({ idToken: 'ci-google-token' });
