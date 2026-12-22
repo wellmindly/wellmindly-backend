@@ -55,9 +55,17 @@ const EMOTIONAL_MIN = 1;
 const EMOTIONAL_MAX = 5;
 const EMOTIONAL_FALLBACK = 3;
 
+/**
+ * Strips space, tab, CR and LF from both ends: exactly what the migration's btrim(x, E' \t\r\n')
+ * does. String.prototype.trim() strips more (e.g. vertical tab, no-break space), so it would
+ * disagree with the SQL on such rows.
+ */
+const TRIM_CHARS = /^[ \t\r\n]+|[ \t\r\n]+$/g;
+const sqlTrim = (s: string) => s.replace(TRIM_CHARS, '');
+
 export function scaleQuizForTitle(title: unknown): ScaleQuiz | null {
   if (typeof title !== 'string') return null;
-  const t = title.trim().toLowerCase();
+  const t = sqlTrim(title).toLowerCase();
   return (Object.keys(SCALE_QUIZ_TITLES) as ScaleQuiz[]).find((k) => SCALE_QUIZ_TITLES[k] === t) ?? null;
 }
 
@@ -82,7 +90,7 @@ export function recomputedScore(quiz: ScaleQuiz, classificationText: string): nu
     const candidates = isRecord(stored)
       ? [answers.label, stored.classification, answers.summary]
       : stored === undefined
-        ? [classificationText.trim()]
+        ? [sqlTrim(classificationText)]
         : [];
     const label = candidates.find((c) => typeof c === 'string' && Object.prototype.hasOwnProperty.call(MOOD_TONES, c));
     return typeof label === 'string' ? MOOD_TONES[label] : null;

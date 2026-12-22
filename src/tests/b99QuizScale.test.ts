@@ -153,3 +153,46 @@ describe('B-99 quiz scale migration', () => {
     for (const [id, , original] of QUIZZES) expect(await maxScore(id), id).toBe(original);
   });
 });
+
+describe('B-99: SQL and TypeScript trim titles and plain-text labels the same way', () => {
+  // Review finding: the SQL trimmed spaces only, String.trim() every kind of whitespace, so rows
+  // wrapped in tabs or newlines were scored by one and not the other. Both now strip exactly
+  // space, tab, CR and LF; other characters (vertical tab, no-break space, BOM) are kept by both.
+  const ws = ['', ' ', '\t', '\n', '\r', '\r\n', ' \t\n ', '\v', '\f', '\u00a0', '\ufeff'];
+  const s2 = `b99ws_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  const c2 = new Client({ connectionString: process.env.DATABASE_URL });
+  const quizzes: [string, string][] = ws.map((w, i) => [`q${i}`, `${w}Mood snapshot${w}`]);
+  const rows: [string, string, string][] = [];
+  quizzes.forEach(([qid], qi) => ws.forEach((w, li) => rows.push([`r${qi}_${li}`, qid, `${w}Tangled${w}`])));
+
+  beforeAll(async () => {
+    await c2.connect();
+    await c2.query(`CREATE SCHEMA "${s2}"`);
+    await c2.query(`SET search_path TO "${s2}"`);
+    await c2.query(`CREATE TABLE "Quiz" ("id" TEXT PRIMARY KEY, "title" TEXT NOT NULL, "maxScore" INTEGER NOT NULL)`);
+    await c2.query(`CREATE TABLE "QuizResult" ("id" TEXT PRIMARY KEY, "quizId" TEXT NOT NULL REFERENCES "Quiz"("id"), "overallScore" INTEGER NOT NULL, "classification" TEXT NOT NULL)`);
+    for (const [id, title] of quizzes) await c2.query('INSERT INTO "Quiz" VALUES ($1, $2, 88)', [id, title]);
+    for (const [id, qid, c] of rows) await c2.query('INSERT INTO "QuizResult" VALUES ($1, $2, 7, $3)', [id, qid, c]);
+  });
+  afterAll(async () => {
+    await c2.query(`DROP SCHEMA IF EXISTS "${s2}" CASCADE`);
+    await c2.end();
+  });
+
+  it('every title/label whitespace combination gets the same result from both', async () => {
+    await c2.query(MIGRATION);
+    const titles = Object.fromEntries(quizzes);
+    const got = Object.fromEntries(
+      (await c2.query('SELECT id, "overallScore" FROM "QuizResult"')).rows.map((r: { id: string; overallScore: number }) => [r.id, r.overallScore])
+    );
+    let scored = 0;
+    for (const [id, qid, c] of rows) {
+      const kind = scaleQuizForTitle(titles[qid]);
+      const ts = kind ? recomputedScore(kind, c) : null;
+      const expected = ts ?? 7;
+      if (ts !== null) scored++;
+      expect(got[id], `${JSON.stringify(titles[qid])} / ${JSON.stringify(c)}`).toBe(expected);
+    }
+    expect(scored).toBe(7 * 7); // seven wrappers are stripped, for both the title and the label
+  });
+});

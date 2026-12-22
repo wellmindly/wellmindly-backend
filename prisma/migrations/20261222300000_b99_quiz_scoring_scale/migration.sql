@@ -18,6 +18,7 @@
 --    answers.responses or else answers.scores. Rows not stored in that shape (from before
 --    server-side scoring) are left as they are. maxScore 35 -> 30.
 -- Titles match like knownQuizForTitle: trimmed and case-insensitive. Labels are never changed.
+-- Trimming strips space, tab, CR and LF on both sides here and in the TS (TRIM_CHARS), so the two agree.
 
 CREATE TABLE IF NOT EXISTS "B99QuizScaleBackup" (
   "kind"      TEXT NOT NULL,             -- 'quiz' (maxScore) or 'result' (overallScore)
@@ -41,7 +42,7 @@ END $$;
 DROP TABLE IF EXISTS pg_temp.b99_quiz;
 CREATE TEMP TABLE b99_quiz AS
 SELECT q."id", q."maxScore",
-  CASE lower(btrim(q."title"))
+  CASE lower(btrim(q."title", E' \t\r\n'))
     WHEN 'signature strengths' THEN 'strengths'
     WHEN 'personality profile' THEN 'bigfive'
     WHEN 'what matters most'   THEN 'values'
@@ -50,7 +51,7 @@ SELECT q."id", q."maxScore",
     WHEN 'emotional check-in'  THEN 'emotional'
   END AS "kind"
 FROM "Quiz" q
-WHERE lower(btrim(q."title")) IN ('signature strengths', 'personality profile', 'what matters most',
+WHERE lower(btrim(q."title", E' \t\r\n')) IN ('signature strengths', 'personality profile', 'what matters most',
                                   'strength & shadow', 'mood snapshot', 'emotional check-in');
 
 -- The recomputed score per result (NULL = cannot be worked out exactly: left as it is).
@@ -88,7 +89,7 @@ SELECT a."id", a."overallScore",
         UNION ALL
         SELECT 3, CASE WHEN jsonb_typeof(a."j") = 'object' AND jsonb_typeof(a."ans"->'summary') = 'string' THEN a."ans"->>'summary' END
         UNION ALL
-        SELECT 4, CASE WHEN a."j" IS NULL THEN btrim(a."raw") END
+        SELECT 4, CASE WHEN a."j" IS NULL THEN btrim(a."raw", E' \t\r\n') END
       ) c
       JOIN mood_tone mt ON mt."label" = c."lbl"
       ORDER BY c."ord"
