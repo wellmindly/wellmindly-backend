@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   university: { findUnique: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   quizResult: { findMany: vi.fn() },
+  dailyCheckin: { findMany: vi.fn().mockResolvedValue([]) },
   talkNote: { findMany: vi.fn() },
   $executeRawUnsafe: vi.fn().mockResolvedValue(0),
 }));

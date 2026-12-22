@@ -2,58 +2,42 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { authenticateJWT, authorizeRoles } from '../utils/jwt';
 import { severityBandForResult, storedMaxScore } from '../lib/quizScoring';
+import {
+  MIN_COHORT_SIZE,
+  MOOD_BANDS,
+  groupQuizMetrics,
+  groupSizes,
+  moodTrend,
+  partitionCells,
+  roundTo5,
+  shownCount,
+  startOfUtcDay,
+  weekStart,
+  type GroupSpec,
+  type MoodWeek,
+  moodWindow as moodWindowFor,
+} from '../lib/universityCohort';
+import { FACULTY, YEAR_OF_STUDY } from '../lib/studyDetails';
 
-// Product rule: nothing shown to a university may describe fewer than 10 students.
-// Below this a university admin could work out an individual student's results from
-// the distribution (e.g. one participant means the distribution IS that student's
-// result). Every number in the response is either a count of at least this many
-// distinct students, or is withheld.
-const MIN_COHORT_SIZE = 10;
-
+// The k=10 rule and its helpers live in lib/universityCohort.ts (MIN_COHORT_SIZE = 10,
+// rounding, daily cut-off, complementary suppression in partitionCells), so the campus view,
+// the mood trends and the group views all apply the same rules.
 const OTHER_LABEL = 'Other (grouped to protect privacy)';
 
-// Anti-differencing. Shown counts, averages and percentages are rounded to the
-// nearest ROUND_TO, and figures are computed only from data that existed before
-// the start of the current UTC day, so they change at most once a day. Without
-// this, a university admin could refresh before and after one student's
-// submission and read that student's score off the change in the average.
-const ROUND_TO = 5;
-const roundTo5 = (n: number): number => Math.round(n / ROUND_TO) * ROUND_TO;
-/** A shown head count: rounded, and withheld (null) if the rounded value is under the minimum. */
-const shownCount = (n: number): number | null => {
-  const r = roundTo5(n);
-  return r < MIN_COHORT_SIZE ? null : r;
-};
+/** The one optional group dimension a university may choose (never two at once). */
+const GROUP_DIMENSIONS = {
+  yearOfStudy: [...YEAR_OF_STUDY],
+  faculty: [...FACULTY],
+} as const;
+type GroupDimension = keyof typeof GROUP_DIMENSIONS;
+/** PREFER_NOT and "not given" form one group, suppressed like any other. */
+const NOT_GIVEN = 'NOT_GIVEN';
 
-/** Start of the current UTC day: the cut-off for "updated daily" figures. */
-function startOfUtcDay(now: Date = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-}
-
-/**
- * Splits cells (each a set of distinct student ids) into shown and hidden so that:
- *  - every shown cell has at least MIN_COHORT_SIZE distinct students, and
- *  - the hidden cells together are either empty or have at least MIN_COHORT_SIZE
- *    distinct students.
- * The second rule is complementary suppression: a hidden remainder is derivable by
- * subtracting the shown cells from a total, so it must be big enough to be shown too.
- * When the remainder is too small, the smallest shown cell is folded into it.
- */
-function partitionCells<T extends { students: Set<string> }>(cells: T[]): { shown: T[]; hidden: T[] } {
-  const shown = cells.filter((c) => c.students.size >= MIN_COHORT_SIZE).sort((a, b) => b.students.size - a.students.size);
-  const hidden = cells.filter((c) => c.students.size < MIN_COHORT_SIZE);
-  const union = () => new Set(hidden.flatMap((c) => [...c.students]));
-  while (hidden.length > 0 && union().size < MIN_COHORT_SIZE && shown.length > 0) {
-    hidden.push(shown.pop()!);
-  }
-  return { shown, hidden };
-}
-
-/** Monday (UTC) of the week containing the date, as YYYY-MM-DD. */
-function weekStart(d: Date): string {
-  const day = (d.getUTCDay() + 6) % 7; // Monday = 0
-  const m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
-  return m.toISOString().slice(0, 10);
+function parseGroupBy(q: unknown): { ok: true; value: GroupDimension | null } | { ok: false } {
+  if (q === undefined) return { ok: true, value: null };
+  if (typeof q !== 'string') return { ok: false }; // repeated (?groupBy=a&groupBy=b) or nested
+  if (q === 'yearOfStudy' || q === 'faculty') return { ok: true, value: q };
+  return { ok: false };
 }
 
 const router = Router();
@@ -86,6 +70,14 @@ router.get(
         return;
       }
 
+      // ?groupBy=yearOfStudy or ?groupBy=faculty: one dimension at a time, never both.
+      const groupByParsed = parseGroupBy(req.query.groupBy);
+      if (!groupByParsed.ok) {
+        res.status(400).json({ error: 'groupBy must be yearOfStudy or faculty (one at a time)' });
+        return;
+      }
+      const groupBy = groupByParsed.value;
+
       // Verify the university exists and fetch profile constraints
       const university = await prisma.university.findUnique({
         where: { id: universityId },
@@ -103,17 +95,67 @@ router.get(
       const asOf = cutoff.toISOString();
 
       // Fetch all student users affiliated with this university (identity parameters)
-      const affiliatedStudentIds = await prisma.user.findMany({
+      // The group field is selected only when a dimension is asked for (it is omitted from user
+      // queries by default, lib/prisma.ts) and is used only to build groups of 10 or more below.
+      const affiliatedStudentIds: { id: string; yearOfStudy?: string | null; faculty?: string | null }[] = await prisma.user.findMany({
         where: {
           universityId,
           role: 'STUDENT',
           createdAt: { lt: cutoff },
         },
-        select: { id: true },
+        select: groupBy === 'yearOfStudy' ? { id: true, yearOfStudy: true } : groupBy === 'faculty' ? { id: true, faculty: true } : { id: true },
       });
 
       const studentIds = affiliatedStudentIds.map((u) => u.id);
       const totalStudents = studentIds.length;
+
+      // Groups for the chosen dimension: every listed value except PREFER_NOT, then "not given".
+      let groupSpec: GroupSpec | null = null;
+      let groupSizeById: Map<string, number | null> = new Map();
+      if (groupBy) {
+        const keys = [...GROUP_DIMENSIONS[groupBy].filter((k) => k !== 'PREFER_NOT'), NOT_GIVEN];
+        const of = new Map<string, string>();
+        for (const u of affiliatedStudentIds) {
+          const v = u[groupBy];
+          of.set(u.id, typeof v === 'string' && v !== 'PREFER_NOT' && keys.includes(v) ? v : NOT_GIVEN);
+        }
+        const sizes = groupSizes(studentIds, { keys, of });
+        groupSpec = { keys, of, hidden: sizes.hidden };
+        groupSizeById = sizes.sizes;
+      }
+
+      // Campus mood: complete weeks of daily check-ins (rating only; check-ins hold no text).
+      const studentSet = new Set(studentIds);
+      const { from: moodFrom, to: moodTo } = moodWindowFor(cutoff);
+      const checkins = totalStudents === 0 ? [] : (await prisma.dailyCheckin.findMany({
+        where: {
+          createdAt: { gte: moodFrom, lt: moodTo },
+          user: { universityId, role: 'STUDENT', createdAt: { lt: cutoff } },
+        },
+        select: { userId: true, rating: true, createdAt: true },
+      })) ?? [];
+      const mood = moodTrend(
+        checkins.filter((c) => studentSet.has(c.userId)).map((c) => ({ userId: c.userId, rating: c.rating, at: c.createdAt })),
+        cutoff,
+        groupSpec ?? undefined
+      );
+      const moodPayload = { scale: { min: 1, max: 5 }, bands: MOOD_BANDS.map((b) => ({ id: b.id, label: b.label })), weeks: mood.weeks };
+      /** The group view, built once the campus figures are known (quiz metrics need the listed quizzes). */
+      const groupsPayload = (listedQuizIds: string[], quizRows: { userId: string; quizId: string; overallScore: number }[], titles: Map<string, string>) => {
+        if (!groupBy || !groupSpec) return undefined;
+        const quiz = groupQuizMetrics(quizRows, listedQuizIds, groupSpec);
+        return {
+          dimension: groupBy,
+          notGivenKey: NOT_GIVEN,
+          items: groupSpec.keys.map((key) => ({
+            key,
+            hidden: groupSpec!.hidden.has(key),
+            students: groupSizeById.get(key) ?? null,
+            quizMetrics: (quiz.get(key) ?? []).map((q) => ({ ...q, title: titles.get(q.quizId) ?? '' })),
+            moodTrend: mood.byGroup.get(key) ?? ([] as MoodWeek[]),
+          })),
+        };
+      };
 
       if (totalStudents === 0) {
         res.status(200).json({
@@ -134,6 +176,8 @@ router.get(
           classificationDistribution: [],
           quizMetrics: [],
           submissionTrend: [],
+          moodTrend: moodPayload,
+          ...(groupBy ? { groups: groupsPayload([], [], new Map()) } : {}),
         });
         return;
       }
@@ -335,6 +379,18 @@ router.get(
         classificationDistribution: suppressed ? [] : classificationDistribution,
         quizMetrics: suppressed ? [] : quizMetrics,
         submissionTrend: suppressed ? [] : submissionTrend,
+        // Weekly campus mood: each week, and each band in it, covers 10 or more students or is hidden.
+        moodTrend: moodPayload,
+        // Only with ?groupBy: the same suppression across the groups of that one dimension.
+        ...(groupBy
+          ? {
+              groups: groupsPayload(
+                suppressed ? [] : listedQuizzes.map((q) => q.quizId),
+                results.map((r) => ({ userId: r.userId, quizId: r.quizId, overallScore: r.overallScore })),
+                new Map(listedQuizzes.map((q) => [q.quizId, q.title]))
+              ),
+            }
+          : {}),
       });
     } catch (error) {
       console.error('Error fetching university metrics:', error);
