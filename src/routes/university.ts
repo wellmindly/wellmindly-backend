@@ -18,6 +18,8 @@ import {
   moodWindow as moodWindowFor,
 } from '../lib/universityCohort';
 import { YEAR_OF_STUDY } from '../lib/studyDetails';
+import { hasCurrentConsent, recordConsent } from '../lib/consent';
+import { POLICY_VERSIONS } from '../lib/policyVersions';
 
 // The k=10 rule and its helpers live in lib/universityCohort.ts (MIN_COHORT_SIZE = 10,
 // rounding, daily cut-off, complementary suppression in partitionCells), so the campus view,
@@ -406,6 +408,68 @@ router.get(
       console.error('Error fetching university metrics:', error);
       res.status(500).json({ error: 'Failed to fetch university metrics' });
     }
+  }
+);
+
+/**
+ * GET /api/university/me/notice
+ *
+ * The staff acceptable-use and confidentiality notice: its current version and whether this
+ * university user has accepted it. The portal shows the notice until it is accepted, and again
+ * when the version changes (POLICY_VERSIONS.university_staff_notice). No student data here.
+ */
+router.get(
+  '/me/notice',
+  authenticateJWT,
+  authorizeRoles('UNIVERSITY'),
+  async (req: Request, res: Response) => {
+    try {
+      const userId = req.user?.sub;
+      if (!userId) {
+        res.status(401).json({ error: 'User ID missing from token' });
+        return;
+      }
+      const version = POLICY_VERSIONS.university_staff_notice;
+      res.json({ version, accepted: await hasCurrentConsent(userId, 'university_staff_notice') });
+    } catch (err: any) {
+      console.error('Error reading staff notice consent:', err?.code || err?.name || 'error');
+      res.status(500).json({ error: 'Could not load the notice.' });
+    }
+  }
+);
+
+/**
+ * POST /api/university/me/notice  { version }
+ *
+ * Records that this university user accepted the notice. The version must be the current one,
+ * so a portal showing older text cannot record acceptance of the new text (409, reload).
+ */
+router.post(
+  '/me/notice',
+  authenticateJWT,
+  authorizeRoles('UNIVERSITY'),
+  async (req: Request, res: Response) => {
+    const userId = req.user?.sub;
+    if (!userId) {
+      res.status(401).json({ error: 'User ID missing from token' });
+      return;
+    }
+    const version = POLICY_VERSIONS.university_staff_notice;
+    const sent = (req.body as { version?: unknown } | undefined)?.version;
+    if (typeof sent !== 'string' || !sent) {
+      res.status(400).json({ error: 'version is required' });
+      return;
+    }
+    if (sent !== version) {
+      res.status(409).json({ error: 'This notice has been updated. Please reload the page and read it again.', version });
+      return;
+    }
+    const ok = await recordConsent(userId, ['university_staff_notice'], 'portal');
+    if (!ok) {
+      res.status(500).json({ error: 'Could not save your answer. Please try again.' });
+      return;
+    }
+    res.json({ version, accepted: true });
   }
 );
 

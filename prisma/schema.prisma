@@ -73,6 +73,7 @@ model User {
   notifications     Notification[]
   deviceTokens      DeviceToken[]
   notificationPreference NotificationPreference?
+  consentRecords    ConsentRecord[]
   /// Optional, set by the student (src/lib/studyDetails.ts for the allowed values; the database
   /// checks them too). Omitted from every query by default (src/lib/prisma.ts): only the
   /// student's own routes select them, and universities see them only as k=10 groups.
@@ -379,6 +380,23 @@ model TalkBlock {
   createdAt DateTime @default(now())
 
   @@unique([blockerId, blockedId])
+}
+
+/// Which version of a policy or notice a user accepted, and when. One row per (user, document,
+/// version); a later version adds a row, so the history stays. Versions come from
+/// src/lib/policyVersions.ts. Cascades on user deletion.
+model ConsentRecord {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'terms' | 'privacy' | 'university_staff_notice'
+  document   String
+  version    String
+  /// How it was accepted: 'signup' | 'signin' (email and password) | 'google' | 'apple' | 'portal'
+  source     String
+  acceptedAt DateTime @default(now())
+
+  @@unique([userId, document, version])
 }
 
 model CounselorProfile {

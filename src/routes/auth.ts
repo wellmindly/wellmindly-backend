@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 import prisma from '../lib/prisma';
+import { recordConsent, SIGN_IN_DOCUMENTS } from '../lib/consent';
 import { equalsIgnoreCase } from '../lib/emailMatch';
 import { signToken, passwordFingerprint } from '../lib/jwt';
 import { loginFailures, emailKey, burnPasswordCheck, LOGIN_BLOCKED_MESSAGE } from '../lib/attemptLimiter';
@@ -107,6 +108,9 @@ router.post('/google/callback', async (req: Request, res: Response) => {
         universityId: university?.id ?? null,
       },
     });
+
+    // Continuing on the sign-in screen accepts the Terms and Privacy Policy. Best-effort.
+    await recordConsent(user.id, SIGN_IN_DOCUMENTS, 'google');
 
     // 4. Issue a structured JWT
     const token = signToken({
@@ -247,6 +251,9 @@ router.post('/apple/callback', async (req: Request, res: Response) => {
         if (!user) throw e;
       }
     }
+
+    // Continuing on the sign-in screen accepts the Terms and Privacy Policy. Best-effort.
+    await recordConsent(user.id, SIGN_IN_DOCUMENTS, 'apple');
 
     // Keep a refresh token so Apple can be told to revoke it if the account is deleted.
     // Best-effort: a failure here never blocks sign-in.
@@ -559,6 +566,9 @@ router.post('/login', async (req: Request, res: Response) => {
     // Optional device zone: fills in a student account still on the UTC default, for email times.
     // Students only: counselors and staff choose their zone, and "UTC" can be a deliberate choice.
     if (user.role === 'STUDENT') await adoptAccountTimeZone(user.id, user.timezone, req.body.timezone);
+    // The student sign-in screen says "By continuing, you agree…". Students only: the university
+    // and admin portals also sign in here but do not show the student Terms. Best-effort.
+    if (user.role === 'STUDENT') await recordConsent(user.id, SIGN_IN_DOCUMENTS, 'signin');
 
     const token = signToken({
       sub: user.id,
@@ -663,6 +673,9 @@ router.post('/register', async (req: Request, res: Response) => {
         ...(deviceZone ? { timezone: deviceZone } : {}),
       },
     });
+
+    // Signing up accepts the Terms and Privacy Policy. Best-effort: never blocks sign-up.
+    await recordConsent(user.id, SIGN_IN_DOCUMENTS, 'signup');
 
 
     const token = signToken({
