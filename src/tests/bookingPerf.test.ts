@@ -6,7 +6,8 @@ import { signToken } from '../lib/jwt';
 import { generateBookableSlots, generateBookableSlotsForCounselors } from '../services/slotGenerator';
 import { parsePagination } from '../utils/pagination';
 
-// ---- Reference: the per-counselor implementation as it was before batching (3 queries each) ----
+// ---- Reference: the per-counselor implementation as it was before batching (3 queries each),
+// minus the old 08:00-18:00 default for weekdays without a rule (removed: no rule = not available) ----
 
 interface TimeSlot {
   startTime: string; // ISO string in UTC
@@ -21,7 +22,7 @@ async function legacyGenerateBookableSlots(
   startDateUtc: Date,
   endDateUtc: Date
 ): Promise<TimeSlot[]> {
-  // 1. Layer 1: Fetch recurring rules (if defined) or fallback to default 08:00 - 18:00 (8 AM to 6 PM)
+  // 1. Layer 1: Fetch recurring rules; a weekday without a rule has no slots
   const availabilities = await prisma.counselorAvailability.findMany({
     where: { counselorId, isAvailable: true },
   });
@@ -54,18 +55,6 @@ async function legacyGenerateBookableSlots(
           }
           slotStart = slotEnd;
         }
-      }
-    } else {
-      // Default working hours: 08:00 to 18:00 UTC with fixed 1-hour slots
-      let slotStart = new Date(Date.UTC(curr.getUTCFullYear(), curr.getUTCMonth(), curr.getUTCDate(), 8, 0));
-      const windowEnd = new Date(Date.UTC(curr.getUTCFullYear(), curr.getUTCMonth(), curr.getUTCDate(), 18, 0));
-
-      while (slotStart < windowEnd) {
-        const slotEnd = new Date(slotStart.getTime() + 60 * 60 * 1000); // 1 hour
-        if (slotEnd <= windowEnd) {
-          candidateSlots.push({ start: slotStart, end: slotEnd });
-        }
-        slotStart = slotEnd;
       }
     }
 
@@ -144,7 +133,7 @@ async function mkUser(suffix: string, role: 'STUDENT' | 'COUNSELOR') {
 
 beforeAll(async () => {
   const student = await mkUser('student', 'STUDENT');
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     const u = await mkUser(`c${i}`, 'COUNSELOR');
     const p = await prisma.counselorProfile.create({
       data: { userId: u.id, specializations: ['x'], credentials: 'c', status: 'ACTIVE' },
@@ -152,7 +141,10 @@ beforeAll(async () => {
     profileIds.push(p.id);
   }
   const dow = day.getUTCDay();
-  // c0: no rules (default 08-18). c1: custom 09-12 rule. c2: rule on another weekday only. c3: unavailable rule.
+  // c0: 08-18 rule. c1: custom 09-12 rule. c2: rule on another weekday only. c3: unavailable rule. c4: no rules at all.
+  await prisma.counselorAvailability.create({
+    data: { counselorId: profileIds[0], dayOfWeek: dow, startTime: '08:00', endTime: '18:00' },
+  });
   await prisma.counselorAvailability.create({
     data: { counselorId: profileIds[1], dayOfWeek: dow, startTime: '09:00', endTime: '12:00' },
   });
@@ -208,6 +200,15 @@ describe('batched slot generation', () => {
     expect(c0.find((s) => s.startTime === new Date(Date.UTC(2099, 5, 10, 10)).toISOString())?.reason).toBe('BLOCKED_BY_COUNSELOR');
     expect(c0.find((s) => s.startTime === new Date(Date.UTC(2099, 5, 10, 12)).toISOString())?.isAvailable).toBe(true);
     expect(batched.get(profileIds[1])!.length).toBe(3);
+  });
+
+  it('offers no slots on a weekday without an availability rule (no default hours)', async () => {
+    const batched = await generateBookableSlotsForCounselors(profileIds, dayStart, dayEnd);
+    expect(batched.get(profileIds[0])!.length).toBe(10); // explicit 08-18 rule
+    expect(batched.get(profileIds[2])).toEqual([]); // rule only on another weekday
+    expect(batched.get(profileIds[3])).toEqual([]); // rule marked unavailable
+    expect(batched.get(profileIds[4])).toEqual([]); // no rules at all
+    expect(await generateBookableSlots(profileIds[4], dayStart, dayEnd)).toEqual([]);
   });
 
   it('uses a fixed number of queries regardless of counselor count', async () => {
